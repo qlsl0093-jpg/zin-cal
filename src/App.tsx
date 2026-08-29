@@ -75,7 +75,35 @@ const initialEvents: EventItem[] = [
 const weekdayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const hours = Array.from({ length: 24 }, (_, index) => index)
 
+const ADMIN_EMAIL = '2winmer@naver.com'
+const ALLOWED_EMAILS_KEY = 'calendar-allowed-emails'
 const hasSupabaseConfig = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY)
+
+function normalizeEmail(value: string) {
+  return value.trim().toLowerCase()
+}
+
+function getAllowedEmailsFromStorage() {
+  if (typeof window === 'undefined') {
+    return [ADMIN_EMAIL]
+  }
+
+  try {
+    const raw = window.localStorage.getItem(ALLOWED_EMAILS_KEY)
+    if (!raw) {
+      return [ADMIN_EMAIL]
+    }
+
+    const parsed = JSON.parse(raw) as string[]
+    const normalized = Array.from(new Set((parsed || []).map((email) => normalizeEmail(email)).filter(Boolean)))
+    if (!normalized.includes(ADMIN_EMAIL)) {
+      normalized.unshift(ADMIN_EMAIL)
+    }
+    return normalized
+  } catch {
+    return [ADMIN_EMAIL]
+  }
+}
 
 function createClientId(prefix: string) {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
@@ -176,6 +204,9 @@ function App() {
   const [authPassword, setAuthPassword] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
   const [authMessage, setAuthMessage] = useState('')
+  const [allowedEmails, setAllowedEmails] = useState<string[]>(() => getAllowedEmailsFromStorage())
+  const [adminEmailInput, setAdminEmailInput] = useState('')
+  const [activePanel, setActivePanel] = useState<'calendar' | 'manage'>('calendar')
   const [newRoutine, setNewRoutine] = useState({
     name: '',
     category: '',
@@ -191,6 +222,14 @@ function App() {
     description: '',
     color: pastelPalette[0],
   })
+
+  useEffect(() => {
+    const nextAllowedEmails = getAllowedEmailsFromStorage()
+    setAllowedEmails(nextAllowedEmails)
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(ALLOWED_EMAILS_KEY, JSON.stringify(nextAllowedEmails))
+    }
+  }, [])
 
   useEffect(() => {
     const loadSession = async () => {
@@ -284,13 +323,27 @@ function App() {
     setSelectedDate(new Date())
   }
 
+  const isEmailAllowed = (email: string) => {
+    const normalized = normalizeEmail(email)
+    return normalized === ADMIN_EMAIL || allowedEmails.includes(normalized)
+  }
+
+  const persistAllowedEmails = (nextEmails: string[]) => {
+    const normalized = Array.from(new Set(nextEmails.map((email) => normalizeEmail(email)).filter(Boolean)))
+    const withAdmin = normalized.includes(ADMIN_EMAIL) ? normalized : [ADMIN_EMAIL, ...normalized]
+    setAllowedEmails(withAdmin)
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem(ALLOWED_EMAILS_KEY, JSON.stringify(withAdmin))
+    }
+  }
+
   const handleAuthSubmit = async () => {
     if (!hasSupabaseConfig) {
       setAuthMessage('Supabase 환경 변수가 아직 설정되지 않았습니다. .env에 VITE_SUPABASE_URL과 VITE_SUPABASE_ANON_KEY를 넣어주세요.')
       return
     }
 
-    const email = authEmail.trim()
+    const email = normalizeEmail(authEmail)
     const password = authPassword.trim()
 
     if (!email) {
@@ -300,6 +353,11 @@ function App() {
 
     if (!password) {
       setAuthMessage('비밀번호를 입력해주세요.')
+      return
+    }
+
+    if (!isEmailAllowed(email)) {
+      setAuthMessage('허용된 이메일만 가입/로그인이 가능합니다. 관리자에게 이메일 등록을 요청해주세요.')
       return
     }
 
@@ -638,6 +696,22 @@ function App() {
   }
 
   const currentHeaderLabel = view === 'month' ? formatMonth(selectedDate) : formatWeekRange(selectedDate)
+  const isAdmin = session?.user.email?.toLowerCase() === ADMIN_EMAIL
+
+  const addAllowedEmail = () => {
+    const normalized = normalizeEmail(adminEmailInput)
+    if (!normalized || !normalized.includes('@')) {
+      return
+    }
+
+    persistAllowedEmails([...allowedEmails, normalized])
+    setAdminEmailInput('')
+  }
+
+  const removeAllowedEmail = (email: string) => {
+    const next = allowedEmails.filter((item) => item !== normalizeEmail(email))
+    persistAllowedEmails(next)
+  }
 
   if (!session) {
     return (
@@ -741,6 +815,16 @@ function App() {
               ))}
             </div>
 
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setActivePanel((current) => current === 'manage' ? 'calendar' : 'manage')}
+                className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
+              >
+                관리
+              </button>
+            )}
+
             <button
               type="button"
               onClick={goToToday}
@@ -770,10 +854,50 @@ function App() {
             <div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">Signed in as</div>
             <div className="text-sm font-semibold text-slate-700">{session.user.email}</div>
           </div>
-          <div className="text-xs text-slate-500">User-scoped calendar data</div>
+          <div className="text-xs text-slate-500">{isAdmin ? '관리자 계정' : 'User-scoped calendar data'}</div>
         </div>
 
-        <div className="flex flex-col gap-5 xl:flex-row">
+        {isAdmin && activePanel === 'manage' ? (
+          <div className="mb-5 rounded-[24px] border border-slate-200 bg-white p-5">
+            <h2 className="text-xl font-semibold text-slate-800">관리</h2>
+            <p className="mt-2 text-sm text-slate-500">허용된 이메일만 가입할 수 있도록 관리합니다.</p>
+
+            <div className="mt-5 flex flex-col gap-3 md:flex-row">
+              <input
+                type="email"
+                value={adminEmailInput}
+                onChange={(event) => setAdminEmailInput(event.target.value)}
+                placeholder="new-user@example.com"
+                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none"
+              />
+              <button
+                type="button"
+                onClick={addAllowedEmail}
+                className="rounded-xl bg-slate-800 px-4 py-3 text-sm font-medium text-white"
+              >
+                이메일 추가
+              </button>
+            </div>
+
+            <div className="mt-5 space-y-2">
+              {allowedEmails.map((email) => (
+                <div key={email} className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+                  <span>{email}</span>
+                  {email !== ADMIN_EMAIL && (
+                    <button
+                      type="button"
+                      onClick={() => removeAllowedEmail(email)}
+                      className="text-xs font-medium text-red-500"
+                    >
+                      삭제
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-5 xl:flex-row">
           <main className="flex-1 overflow-hidden rounded-[24px] border border-slate-200 bg-white">
             {view === 'month' ? (
               <>
