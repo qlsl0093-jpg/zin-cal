@@ -805,9 +805,7 @@ function App() {
                   onClick={() => setView(mode)}
                   className={[
                     'rounded-full px-3 py-1.5 text-sm font-medium transition',
-                    view === mode
-                      ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200'
-                      : 'text-slate-500 hover:text-slate-700',
+                    view === mode ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-700',
                   ].join(' ')}
                 >
                   {mode === 'month' ? 'Month' : 'Week'}
@@ -898,354 +896,355 @@ function App() {
           </div>
         ) : (
           <div className="flex flex-col gap-5 xl:flex-row">
-          <main className="flex-1 overflow-hidden rounded-[24px] border border-slate-200 bg-white">
-            {view === 'month' ? (
-              <>
-                <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/80">
-                  {weekdayLabels.map((label) => (
-                    <div key={label} className="px-3 py-3 text-center text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
-                      {label}
-                    </div>
-                  ))}
-                </div>
+            <main className="flex-1 overflow-hidden rounded-[24px] border border-slate-200 bg-white">
+              {view === 'month' ? (
+                <>
+                  <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/80">
+                    {weekdayLabels.map((label) => (
+                      <div key={label} className="px-3 py-3 text-center text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+                        {label}
+                      </div>
+                    ))}
+                  </div>
 
-                <div className="grid grid-cols-7">
-                  {calendarDays.map((date) => {
-                    const isCurrentMonth = isSameCalendarMonth(date, selectedDate)
-                    const isToday = toDateKey(date) === toDateKey(new Date())
-                    const dayEvents = events.filter((event) => event.date === toDateKey(date))
+                  <div className="grid grid-cols-7">
+                    {calendarDays.map((date) => {
+                      const isCurrentMonth = isSameCalendarMonth(date, selectedDate)
+                      const isToday = toDateKey(date) === toDateKey(new Date())
+                      const dayEvents = events.filter((event) => event.date === toDateKey(date))
 
-                    return (
-                      <div
-                        key={toDateKey(date)}
-                        onClick={() => setSelectedDate(date)}
-                        onDragOver={(event) => event.preventDefault()}
-                        onDrop={(event) => {
-                          event.preventDefault()
-                          const routineId = event.dataTransfer.getData('routine-id')
-                          const match = routines.find((item) => item.id === routineId)
-                          if (match) {
-                            addRoutineToCalendar(date, match)
-                          }
-                        }}
-                        className={[
-                          'min-h-[124px] cursor-pointer border-b border-r border-slate-200 p-2 transition md:min-h-[160px]',
-                          !isCurrentMonth ? 'bg-slate-50/60 text-slate-300' : 'bg-white text-slate-700',
-                          isToday ? 'ring-inset ring-1 ring-[#8aaee8]' : '',
-                        ].join(' ')}
-                      >
-                        <div className="mb-2 flex items-center justify-between">
-                          <span
-                            className={[
-                              'inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold',
-                              isToday ? 'bg-[#dfeafc] text-slate-800' : 'text-inherit',
-                            ].join(' ')}
-                          >
-                            {date.getDate()}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              openNewEventForm(date)
-                            }}
-                            className="text-[10px] font-medium text-slate-400 hover:text-slate-700"
-                          >
-                            +
-                          </button>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          {dayEvents.slice(0, 3).map((event) => (
+                      return (
+                        <div
+                          key={toDateKey(date)}
+                          onClick={() => setSelectedDate(date)}
+                          onDragOver={(event) => event.preventDefault()}
+                          onDrop={(event) => {
+                            event.preventDefault()
+                            const routineId = event.dataTransfer.getData('routine-id')
+                            const match = routines.find((item) => item.id === routineId)
+                            if (match) {
+                              addRoutineToCalendar(date, match)
+                            }
+                          }}
+                          className={[
+                            'min-h-[124px] cursor-pointer border-b border-r border-slate-200 p-2 transition md:min-h-[160px]',
+                            !isCurrentMonth ? 'bg-slate-50/60 text-slate-300' : 'bg-white text-slate-700',
+                            isToday ? 'ring-inset ring-1 ring-[#8aaee8]' : '',
+                          ].join(' ')}
+                        >
+                          <div className="mb-2 flex items-center justify-between">
+                            <span
+                              className={[
+                                'inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold',
+                                isToday ? 'bg-[#dfeafc] text-slate-800' : 'text-inherit',
+                              ].join(' ')}
+                            >
+                              {date.getDate()}
+                            </span>
                             <button
-                              key={event.id}
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation()
-                                openEventEditor(event)
+                                openNewEventForm(date)
                               }}
-                              className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[10px] font-medium text-slate-700"
-                              style={{ backgroundColor: event.color, borderLeft: `3px solid ${event.color}` }}
+                              className="text-[10px] font-medium text-slate-400 hover:text-slate-700"
                             >
-                              <span className="inline-block h-2 w-2 rounded-full bg-white/80" />
-                              <span className="truncate">{event.title}</span>
+                              +
                             </button>
-                          ))}
-                          {dayEvents.length > 3 && (
-                            <div className="px-1 text-[10px] font-medium text-slate-500">+{dayEvents.length - 3} more</div>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </>
-            ) : (
-              <div className="overflow-x-auto">
-                <div className="min-w-[880px]">
-                  <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-slate-200 bg-slate-50/80">
-                    <div className="border-r border-slate-200 px-2 py-3 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Time</div>
-                    {weekDays.map((day) => {
-                      const key = toDateKey(day)
-                      const isToday = key === toDateKey(new Date())
-                      return (
-                        <div key={key} className={['border-r border-slate-200 px-2 py-3 text-center', isToday ? 'bg-[#f2f6ff]' : ''].join(' ')}>
-                          <div className="text-[10px] uppercase tracking-[0.12em] text-slate-400">{weekdayLabels[day.getDay()]}</div>
-                          <div className={['mt-1 text-sm font-semibold', isToday ? 'text-slate-800' : 'text-slate-600'].join(' ')}>{day.getDate()}</div>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {dayEvents.slice(0, 3).map((event) => (
+                              <button
+                                key={event.id}
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  openEventEditor(event)
+                                }}
+                                className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[10px] font-medium text-slate-700"
+                                style={{ backgroundColor: event.color, borderLeft: `3px solid ${event.color}` }}
+                              >
+                                <span className="inline-block h-2 w-2 rounded-full bg-white/80" />
+                                <span className="truncate">{event.title}</span>
+                              </button>
+                            ))}
+                            {dayEvents.length > 3 && (
+                              <div className="px-1 text-[10px] font-medium text-slate-500">+{dayEvents.length - 3} more</div>
+                            )}
+                          </div>
                         </div>
                       )
                     })}
                   </div>
-
-                  <div className="max-h-[720px] overflow-y-auto">
-                    {hours.map((hour) => (
-                      <div key={hour} className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-slate-200 last:border-b-0">
-                        <div className="border-r border-slate-200 bg-slate-50/60 px-2 py-2 text-[10px] text-slate-400">{String(hour).padStart(2, '0')}:00</div>
-                        {weekDays.map((day) => {
-                          const dayKey = toDateKey(day)
-                          const dayEvents = events.filter((event) => event.date === dayKey)
-
-                          return (
-                            <div
-                              key={`${dayKey}-${hour}`}
-                              onDragOver={(event) => event.preventDefault()}
-                              onDrop={(event) => {
-                                event.preventDefault()
-                                const routineId = event.dataTransfer.getData('routine-id')
-                                const match = routines.find((item) => item.id === routineId)
-                                if (match) {
-                                  addRoutineToCalendar(day, match)
-                                }
-                              }}
-                              className="min-h-[68px] border-r border-slate-200 bg-white p-1"
-                            >
-                              {dayEvents
-                                .filter((event) => {
-                                  const { startMinutes } = getEventTimeRange(event)
-                                  return Math.floor(startMinutes / 60) === hour
-                                })
-                                .map((event) => (
-                                  <div
-                                    key={event.id}
-                                    className="rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700"
-                                    style={{ backgroundColor: event.color, borderLeft: `3px solid ${event.color}` }}
-                                  >
-                                    <div className="font-semibold">{event.title}</div>
-                                    <div className="text-[9px] opacity-80">{event.start} - {event.end}</div>
-                                  </div>
-                                ))}
-                            </div>
-                          )
-                        })}
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-          </main>
-
-          <aside className="w-full xl:max-w-[360px]">
-            <div className="rounded-[24px] border border-slate-200 bg-slate-50/80 p-4">
-              <div className="mb-4 flex items-center justify-between">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Routine</p>
-                  <h2 className="mt-1 text-lg font-semibold text-slate-800">Panel</h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setShowAddForm(true)}
-                  className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-600 ring-1 ring-slate-200"
-                >
-                  + Add
-                </button>
-              </div>
-
-              {showAddForm && (
-                <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-3">
-                  <div className="mb-2 text-sm font-semibold text-slate-700">Create routine</div>
-                  <div className="space-y-2">
-                    <input
-                      value={newRoutine.name}
-                      onChange={(event) => setNewRoutine((current) => ({ ...current, name: event.target.value }))}
-                      placeholder="Routine name"
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none ring-0 placeholder:text-slate-400"
-                    />
-                    <input
-                      value={newRoutine.category}
-                      onChange={(event) => setNewRoutine((current) => ({ ...current, category: event.target.value }))}
-                      placeholder="Category (EN)"
-                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none placeholder:text-slate-400"
-                    />
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        min={1}
-                        value={newRoutine.monthlyGoal}
-                        onChange={(event) => setNewRoutine((current) => ({ ...current, monthlyGoal: Number(event.target.value) || 1 }))}
-                        className="w-20 rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-sm outline-none"
-                      />
-                      <span className="text-xs text-slate-500">monthly goal</span>
+                </>
+              ) : (
+                <div className="overflow-x-auto">
+                  <div className="min-w-[880px]">
+                    <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-slate-200 bg-slate-50/80">
+                      <div className="border-r border-slate-200 px-2 py-3 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Time</div>
+                      {weekDays.map((day) => {
+                        const key = toDateKey(day)
+                        const isToday = key === toDateKey(new Date())
+                        return (
+                          <div key={key} className={['border-r border-slate-200 px-2 py-3 text-center', isToday ? 'bg-[#f2f6ff]' : ''].join(' ')}>
+                            <div className="text-[10px] uppercase tracking-[0.12em] text-slate-400">{weekdayLabels[day.getDay()]}</div>
+                            <div className={['mt-1 text-sm font-semibold', isToday ? 'text-slate-800' : 'text-slate-600'].join(' ')}>{day.getDate()}</div>
+                          </div>
+                        )
+                      })}
                     </div>
-                    <div className="flex flex-wrap gap-2">
-                      {pastelPalette.map((color) => (
-                        <button
-                          key={color}
-                          type="button"
-                          onClick={() => setNewRoutine((current) => ({ ...current, color }))}
-                          className={[
-                            'h-7 w-7 rounded-full border-2 transition',
-                            newRoutine.color === color ? 'border-slate-700' : 'border-white',
-                          ].join(' ')}
-                          style={{ backgroundColor: color }}
-                        />
+
+                    <div className="max-h-[720px] overflow-y-auto">
+                      {hours.map((hour) => (
+                        <div key={hour} className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-slate-200 last:border-b-0">
+                          <div className="border-r border-slate-200 bg-slate-50/60 px-2 py-2 text-[10px] text-slate-400">{String(hour).padStart(2, '0')}:00</div>
+                          {weekDays.map((day) => {
+                            const dayKey = toDateKey(day)
+                            const dayEvents = events.filter((event) => event.date === dayKey)
+
+                            return (
+                              <div
+                                key={`${dayKey}-${hour}`}
+                                onDragOver={(event) => event.preventDefault()}
+                                onDrop={(event) => {
+                                  event.preventDefault()
+                                  const routineId = event.dataTransfer.getData('routine-id')
+                                  const match = routines.find((item) => item.id === routineId)
+                                  if (match) {
+                                    addRoutineToCalendar(day, match)
+                                  }
+                                }}
+                                className="min-h-[68px] border-r border-slate-200 bg-white p-1"
+                              >
+                                {dayEvents
+                                  .filter((event) => {
+                                    const { startMinutes } = getEventTimeRange(event)
+                                    return Math.floor(startMinutes / 60) === hour
+                                  })
+                                  .map((event) => (
+                                    <div
+                                      key={event.id}
+                                      className="rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700"
+                                      style={{ backgroundColor: event.color, borderLeft: `3px solid ${event.color}` }}
+                                    >
+                                      <div className="font-semibold">{event.title}</div>
+                                      <div className="text-[9px] opacity-80">{event.start} - {event.end}</div>
+                                    </div>
+                                  ))}
+                              </div>
+                            )
+                          })}
+                        </div>
                       ))}
-                    </div>
-                    <div className="flex gap-2">
-                      <button type="button" onClick={() => void handleAddRoutine()} className="flex-1 rounded-xl bg-slate-800 px-3 py-2 text-sm font-medium text-white">Save</button>
-                      <button type="button" onClick={() => setShowAddForm(false)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600">Cancel</button>
                     </div>
                   </div>
                 </div>
               )}
+            </main>
 
-              <div className="space-y-3">
-                {routines.map((routine) => (
-                  <div
-                    key={routine.id}
-                    draggable
-                    onDragStart={(event) => {
-                      event.dataTransfer.effectAllowed = 'copy'
-                      event.dataTransfer.setData('routine-id', routine.id)
-                    }}
-                    className="cursor-grab rounded-2xl border border-slate-200 bg-white p-3 active:cursor-grabbing"
+            <aside className="w-full xl:max-w-[360px]">
+              <div className="rounded-[24px] border border-slate-200 bg-slate-50/80 p-4">
+                <div className="mb-4 flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Routine</p>
+                    <h2 className="mt-1 text-lg font-semibold text-slate-800">Panel</h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAddForm(true)}
+                    className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-600 ring-1 ring-slate-200"
                   >
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 items-center justify-center rounded-xl text-sm font-bold text-slate-700" style={{ backgroundColor: routine.color }}>
-                          {routine.category.slice(0, 2)}
-                        </div>
-                        <div>
-                          <div className="text-sm font-semibold text-slate-800">{routine.name}</div>
-                          <div className="text-[11px] uppercase tracking-[0.12em] text-slate-400">{routine.category}</div>
-                        </div>
-                      </div>
+                    + Add
+                  </button>
+                </div>
 
-                      <div className="flex items-center gap-2">
-                        <button type="button" onClick={() => void deleteRoutine(routine.id)} className="text-xs text-slate-400 hover:text-slate-600">Delete</button>
-                        <button type="button" onClick={() => void toggleRoutineComplete(routine.id)} className="text-xl transition hover:scale-105" aria-label={`Toggle routine ${routine.name}`}>
-                          {routine.completed ? '♥' : '♡'}
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
-                      <span>Goal</span>
-                      <span className="font-medium text-slate-700">{routine.current}/{routine.monthlyGoal}</span>
-                    </div>
-
-                    <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full"
-                        style={{ width: `${Math.min((routine.current / routine.monthlyGoal) * 100, 100)}%`, backgroundColor: routine.accent }}
+                {showAddForm && (
+                  <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-3">
+                    <div className="mb-2 text-sm font-semibold text-slate-700">Create routine</div>
+                    <div className="space-y-2">
+                      <input
+                        value={newRoutine.name}
+                        onChange={(event) => setNewRoutine((current) => ({ ...current, name: event.target.value }))}
+                        placeholder="Routine name"
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none ring-0 placeholder:text-slate-400"
                       />
+                      <input
+                        value={newRoutine.category}
+                        onChange={(event) => setNewRoutine((current) => ({ ...current, category: event.target.value }))}
+                        placeholder="Category (EN)"
+                        className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none placeholder:text-slate-400"
+                      />
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min={1}
+                          value={newRoutine.monthlyGoal}
+                          onChange={(event) => setNewRoutine((current) => ({ ...current, monthlyGoal: Number(event.target.value) || 1 }))}
+                          className="w-20 rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-sm outline-none"
+                        />
+                        <span className="text-xs text-slate-500">monthly goal</span>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {pastelPalette.map((color) => (
+                          <button
+                            key={color}
+                            type="button"
+                            onClick={() => setNewRoutine((current) => ({ ...current, color }))}
+                            className={[
+                              'h-7 w-7 rounded-full border-2 transition',
+                              newRoutine.color === color ? 'border-slate-700' : 'border-white',
+                            ].join(' ')}
+                            style={{ backgroundColor: color }}
+                          />
+                        ))}
+                      </div>
+                      <div className="flex gap-2">
+                        <button type="button" onClick={() => void handleAddRoutine()} className="flex-1 rounded-xl bg-slate-800 px-3 py-2 text-sm font-medium text-white">Save</button>
+                        <button type="button" onClick={() => setShowAddForm(false)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600">Cancel</button>
+                      </div>
                     </div>
                   </div>
-                ))}
-              </div>
-            </div>
-          </aside>
-        </div>
-      </div>
+                )}
 
-      {showEventForm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 p-4 backdrop-blur-[2px]">
-          <div className="w-full max-w-[520px] rounded-[28px] border border-slate-200 bg-white p-5">
-            <div className="mb-4 flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-slate-800">{editingEventId !== null ? 'Edit event' : 'Create event'}</h3>
-              <button type="button" onClick={() => setShowEventForm(false)} className="text-sm text-slate-500 hover:text-slate-700">Close</button>
-            </div>
+                <div className="space-y-3">
+                  {routines.map((routine) => (
+                    <div
+                      key={routine.id}
+                      draggable
+                      onDragStart={(event) => {
+                        event.dataTransfer.effectAllowed = 'copy'
+                        event.dataTransfer.setData('routine-id', routine.id)
+                      }}
+                      className="cursor-grab rounded-2xl border border-slate-200 bg-white p-3 active:cursor-grabbing"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <div className="flex h-10 w-10 items-center justify-center rounded-xl text-sm font-bold text-slate-700" style={{ backgroundColor: routine.color }}>
+                            {routine.category.slice(0, 2)}
+                          </div>
+                          <div>
+                            <div className="text-sm font-semibold text-slate-800">{routine.name}</div>
+                            <div className="text-[11px] uppercase tracking-[0.12em] text-slate-400">{routine.category}</div>
+                          </div>
+                        </div>
 
-            <div className="space-y-3">
-              <input
-                value={eventDraft.title}
-                onChange={(event) => setEventDraft((current) => ({ ...current, title: event.target.value }))}
-                placeholder="Event title"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
-              />
+                        <div className="flex items-center gap-2">
+                          <button type="button" onClick={() => void deleteRoutine(routine.id)} className="text-xs text-slate-400 hover:text-slate-600">Delete</button>
+                          <button type="button" onClick={() => void toggleRoutineComplete(routine.id)} className="text-xl transition hover:scale-105" aria-label={`Toggle routine ${routine.name}`}>
+                            {routine.completed ? '♥' : '♡'}
+                          </button>
+                        </div>
+                      </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="date"
-                  value={eventDraft.date}
-                  onChange={(event) => setEventDraft((current) => ({ ...current, date: event.target.value }))}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
-                />
-                <div className="flex items-center gap-2">
-                  <input
-                    type="time"
-                    value={eventDraft.start}
-                    onChange={(event) => setEventDraft((current) => ({ ...current, start: event.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
-                  />
-                </div>
-              </div>
+                      <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
+                        <span>Goal</span>
+                        <span className="font-medium text-slate-700">{routine.current}/{routine.monthlyGoal}</span>
+                      </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <input
-                  type="time"
-                  value={eventDraft.end}
-                  onChange={(event) => setEventDraft((current) => ({ ...current, end: event.target.value }))}
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
-                />
-                <input
-                  value={eventDraft.location}
-                  onChange={(event) => setEventDraft((current) => ({ ...current, location: event.target.value }))}
-                  placeholder="Location"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
-                />
-              </div>
-
-              <textarea
-                value={eventDraft.description}
-                onChange={(event) => setEventDraft((current) => ({ ...current, description: event.target.value }))}
-                rows={4}
-                placeholder="Notes"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
-              />
-
-              <div>
-                <div className="mb-2 text-xs font-medium uppercase tracking-[0.14em] text-slate-500">Color</div>
-                <div className="flex flex-wrap gap-2">
-                  {pastelPalette.map((color) => (
-                    <button
-                      key={color}
-                      type="button"
-                      onClick={() => setEventDraft((current) => ({ ...current, color }))}
-                      className={[
-                        'h-8 w-8 rounded-full border-2 transition',
-                        eventDraft.color === color ? 'border-slate-700' : 'border-white',
-                      ].join(' ')}
-                      style={{ backgroundColor: color }}
-                    />
+                      <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full"
+                          style={{ width: `${Math.min((routine.current / routine.monthlyGoal) * 100, 100)}%`, backgroundColor: routine.accent }}
+                        />
+                      </div>
+                    </div>
                   ))}
                 </div>
               </div>
+            </aside>
+          </div>
+        )}
 
-              <div className="flex gap-2 pt-2">
-                {editingEventId !== null && (
-                  <button type="button" onClick={() => void deleteEvent(editingEventId)} className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-medium text-rose-600">
-                    Delete
+        {showEventForm && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 p-4 backdrop-blur-[2px]">
+            <div className="w-full max-w-[520px] rounded-[28px] border border-slate-200 bg-white p-5">
+              <div className="mb-4 flex items-center justify-between">
+                <h3 className="text-lg font-semibold text-slate-800">{editingEventId !== null ? 'Edit event' : 'Create event'}</h3>
+                <button type="button" onClick={() => setShowEventForm(false)} className="text-sm text-slate-500 hover:text-slate-700">Close</button>
+              </div>
+
+              <div className="space-y-3">
+                <input
+                  value={eventDraft.title}
+                  onChange={(event) => setEventDraft((current) => ({ ...current, title: event.target.value }))}
+                  placeholder="Event title"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
+                />
+
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="date"
+                    value={eventDraft.date}
+                    onChange={(event) => setEventDraft((current) => ({ ...current, date: event.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
+                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="time"
+                      value={eventDraft.start}
+                      onChange={(event) => setEventDraft((current) => ({ ...current, start: event.target.value }))}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="time"
+                    value={eventDraft.end}
+                    onChange={(event) => setEventDraft((current) => ({ ...current, end: event.target.value }))}
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
+                  />
+                  <input
+                    value={eventDraft.location}
+                    onChange={(event) => setEventDraft((current) => ({ ...current, location: event.target.value }))}
+                    placeholder="Location"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
+                  />
+                </div>
+
+                <textarea
+                  value={eventDraft.description}
+                  onChange={(event) => setEventDraft((current) => ({ ...current, description: event.target.value }))}
+                  rows={4}
+                  placeholder="Notes"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
+                />
+
+                <div>
+                  <div className="mb-2 text-xs font-medium uppercase tracking-[0.14em] text-slate-500">Color</div>
+                  <div className="flex flex-wrap gap-2">
+                    {pastelPalette.map((color) => (
+                      <button
+                        key={color}
+                        type="button"
+                        onClick={() => setEventDraft((current) => ({ ...current, color }))}
+                        className={[
+                          'h-8 w-8 rounded-full border-2 transition',
+                          eventDraft.color === color ? 'border-slate-700' : 'border-white',
+                        ].join(' ')}
+                        style={{ backgroundColor: color }}
+                      />
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex gap-2 pt-2">
+                  {editingEventId !== null && (
+                    <button type="button" onClick={() => void deleteEvent(editingEventId)} className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-medium text-rose-600">
+                      Delete
+                    </button>
+                  )}
+                  <button type="button" onClick={() => void saveEvent()} className="flex-1 rounded-xl bg-slate-800 px-3 py-2 text-sm font-medium text-white">
+                    Save
                   </button>
-                )}
-                <button type="button" onClick={() => void saveEvent()} className="flex-1 rounded-xl bg-slate-800 px-3 py-2 text-sm font-medium text-white">
-                  Save
-                </button>
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   )
 }
