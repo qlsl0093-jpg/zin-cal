@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 
 import { supabase } from './lib/supabase'
@@ -20,6 +20,7 @@ type EventItem = {
   id: string
   title: string
   date: string
+  endDate?: string
   start: string
   end: string
   color: string
@@ -57,52 +58,33 @@ type EventRecord = {
 const pastelPalette = ['#dbeafe', '#dcfce7', '#fef3c7', '#f3e8ff', '#ffe4e6', '#e0e7ff', '#d1fae5', '#fce7f3', '#f5f3ff', '#e2e8f0']
 
 const initialRoutines: Routine[] = [
-  { id: 'local-routine-1', name: 'English Study', category: 'EN', color: '#dbeafe', monthlyGoal: 12, current: 7, accent: '#8ab2e4', completed: true },
-  { id: 'local-routine-2', name: 'Workout', category: 'WORKOUT', color: '#dcfce7', monthlyGoal: 10, current: 6, accent: '#7bbd88', completed: true },
-  { id: 'local-routine-3', name: 'Reading', category: 'READ', color: '#fef3c7', monthlyGoal: 8, current: 4, accent: '#d9b768', completed: false },
-  { id: 'local-routine-4', name: 'Yoga', category: 'YOGA', color: '#f3e8ff', monthlyGoal: 8, current: 3, accent: '#a98ad8', completed: true },
+  { id: 'local-routine-1', name: '영어 공부', category: '영어', color: '#dbeafe', monthlyGoal: 12, current: 7, accent: '#8ab2e4', completed: true },
+  { id: 'local-routine-2', name: '운동', category: '운동', color: '#dcfce7', monthlyGoal: 10, current: 6, accent: '#7bbd88', completed: true },
+  { id: 'local-routine-3', name: '독서', category: '독서', color: '#fef3c7', monthlyGoal: 8, current: 4, accent: '#d9b768', completed: false },
+  { id: 'local-routine-4', name: '요가', category: '요가', color: '#f3e8ff', monthlyGoal: 8, current: 3, accent: '#a98ad8', completed: true },
 ]
 
 const initialEvents: EventItem[] = [
-  { id: 'local-event-1', title: 'English Study', date: '2026-08-05', start: '09:00', end: '09:45', color: '#dbeafe', category: 'EN' },
-  { id: 'local-event-2', title: 'Workout', date: '2026-08-07', start: '18:30', end: '19:30', color: '#dcfce7', category: 'WORKOUT' },
-  { id: 'local-event-3', title: 'Design review', date: '2026-08-12', start: '14:00', end: '15:00', color: '#ffe4e6', category: 'MEETING' },
-  { id: 'local-event-4', title: 'Reading', date: '2026-08-18', start: '20:00', end: '20:45', color: '#fef3c7', category: 'READ' },
-  { id: 'local-event-5', title: 'Yoga', date: '2026-08-24', start: '07:00', end: '07:45', color: '#f3e8ff', category: 'YOGA' },
-  { id: 'local-event-6', title: 'Planning', date: '2026-08-30', start: '10:00', end: '11:00', color: '#e0e7ff', category: 'PLAN' },
+  { id: 'local-event-1', title: '영어 공부', date: '2026-08-05', endDate: '2026-08-05', start: '09:00', end: '09:45', color: '#dbeafe', category: '영어' },
+  { id: 'local-event-2', title: '운동', date: '2026-08-07', endDate: '2026-08-07', start: '18:30', end: '19:30', color: '#dcfce7', category: '운동' },
+  { id: 'local-event-3', title: '디자인 회의', date: '2026-08-12', endDate: '2026-08-12', start: '14:00', end: '15:00', color: '#ffe4e6', category: '회의' },
+  { id: 'local-event-4', title: '독서', date: '2026-08-18', endDate: '2026-08-18', start: '20:00', end: '20:45', color: '#fef3c7', category: '독서' },
+  { id: 'local-event-5', title: '요가', date: '2026-08-24', endDate: '2026-08-24', start: '07:00', end: '07:45', color: '#f3e8ff', category: '요가' },
+  { id: 'local-event-6', title: '계획 세우기', date: '2026-08-30', endDate: '2026-08-30', start: '10:00', end: '11:00', color: '#e0e7ff', category: '계획' },
 ]
 
-const weekdayLabels = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const weekdayLabels = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT']
 const hours = Array.from({ length: 24 }, (_, index) => index)
+const timeOptions = Array.from({ length: 24 * 4 }, (_, index) => {
+  const hour = Math.floor(index / 4)
+  const minute = (index % 4) * 15
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+})
 
-const ADMIN_EMAIL = '2winmer@naver.com'
-const ALLOWED_EMAILS_KEY = 'calendar-allowed-emails'
 const hasSupabaseConfig = Boolean(import.meta.env.VITE_SUPABASE_URL && import.meta.env.VITE_SUPABASE_ANON_KEY)
 
 function normalizeEmail(value: string) {
   return value.trim().toLowerCase()
-}
-
-function getAllowedEmailsFromStorage() {
-  if (typeof window === 'undefined') {
-    return [ADMIN_EMAIL]
-  }
-
-  try {
-    const raw = window.localStorage.getItem(ALLOWED_EMAILS_KEY)
-    if (!raw) {
-      return [ADMIN_EMAIL]
-    }
-
-    const parsed = JSON.parse(raw) as string[]
-    const normalized = Array.from(new Set((parsed || []).map((email) => normalizeEmail(email)).filter(Boolean)))
-    if (!normalized.includes(ADMIN_EMAIL)) {
-      normalized.unshift(ADMIN_EMAIL)
-    }
-    return normalized
-  } catch {
-    return [ADMIN_EMAIL]
-  }
 }
 
 function createClientId(prefix: string) {
@@ -120,8 +102,28 @@ function toDateKey(date: Date): string {
   return `${year}-${month}-${day}`
 }
 
+function addDaysToDateKey(dateKey: string, days: number) {
+  const date = new Date(`${dateKey}T12:00:00`)
+  date.setDate(date.getDate() + days)
+  return toDateKey(date)
+}
+
+function addMinutesToTime(time: string, minutes: number) {
+  const [hour, minute] = time.split(':').map(Number)
+  const totalMinutes = hour * 60 + minute + minutes
+  const nextHour = Math.floor(totalMinutes / 60) % 24
+  const nextMinute = totalMinutes % 60
+  return `${String(nextHour).padStart(2, '0')}:${String(nextMinute).padStart(2, '0')}`
+}
+
+function formatMinutesAsTime(totalMinutes: number) {
+  const hour = Math.floor(totalMinutes / 60) % 24
+  const minute = totalMinutes % 60
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
+}
+
 function formatMonth(date: Date): string {
-  return new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(date)
+  return new Intl.DateTimeFormat('ko-KR', { month: 'long', year: 'numeric' }).format(date)
 }
 
 function formatWeekRange(date: Date): string {
@@ -131,10 +133,10 @@ function formatWeekRange(date: Date): string {
 
   const sameMonth = start.getMonth() === end.getMonth()
   if (sameMonth) {
-    return `${new Intl.DateTimeFormat('en-US', { month: 'long' }).format(start)} ${start.getDate()}-${end.getDate()}, ${start.getFullYear()}`
+    return `${new Intl.DateTimeFormat('ko-KR', { year: 'numeric', month: 'long' }).format(start)} ${start.getDate()}-${end.getDate()}일`
   }
 
-  return `${new Intl.DateTimeFormat('en-US', { month: 'short' }).format(start)} ${start.getDate()} - ${new Intl.DateTimeFormat('en-US', { month: 'short' }).format(end)} ${end.getDate()}, ${start.getFullYear()}`
+  return `${new Intl.DateTimeFormat('ko-KR', { month: 'short' }).format(start)} ${start.getDate()}일 - ${new Intl.DateTimeFormat('ko-KR', { month: 'short' }).format(end)} ${end.getDate()}일`
 }
 
 function getWeekStart(date: Date): Date {
@@ -182,6 +184,29 @@ function getEventTimeRange(event: EventItem) {
   return { startMinutes, endMinutes }
 }
 
+function getEventDurationMinutes(event: EventItem) {
+  const startDate = new Date(`${event.date}T12:00:00`)
+  const endDate = new Date(`${event.endDate ?? event.date}T12:00:00`)
+  const { startMinutes, endMinutes } = getEventTimeRange(event)
+  return Math.max(30, Math.round((endDate.getTime() - startDate.getTime()) / 60000) + endMinutes - startMinutes)
+}
+
+function getWeekEventBlockStyle(event: EventItem, previewEnd?: string) {
+  const { startMinutes, endMinutes } = getEventTimeRange(event)
+  const resolvedEndMinutes = previewEnd ? getEventTimeRange({ ...event, end: previewEnd }).endMinutes : endMinutes
+  const durationMinutes = Math.max(30, resolvedEndMinutes - startMinutes)
+  const rowHeight = 68
+  return {
+    backgroundColor: event.color,
+    borderLeft: `3px solid ${event.color}`,
+    top: `${(startMinutes / 60) * rowHeight + 2}px`,
+    height: `${Math.max((durationMinutes / 60) * rowHeight - 4, 30)}px`,
+    left: '4px',
+    right: '4px',
+    zIndex: 10,
+  }
+}
+
 function isSameCalendarMonth(date: Date, target: Date): boolean {
   return date.getMonth() === target.getMonth() && date.getFullYear() === target.getFullYear()
 }
@@ -198,38 +223,44 @@ function App() {
   const [showAddForm, setShowAddForm] = useState(false)
   const [showEventForm, setShowEventForm] = useState(false)
   const [editingEventId, setEditingEventId] = useState<string | null>(null)
+  const [weekDragStart, setWeekDragStart] = useState<{ dayKey: string; hour: number } | null>(null)
+  const [weekDragEnd, setWeekDragEnd] = useState<{ dayKey: string; hour: number } | null>(null)
+  const [weekSelection, setWeekSelection] = useState<{ dayKey: string; startSlot: number; endSlot: number } | null>(null)
+  const [weekResize, setWeekResize] = useState<{ eventId: string; dayKey: string; startSlot: number } | null>(null)
+  const [weekDragPreview, setWeekDragPreview] = useState<{ eventId: string; dayKey: string; start: string; end: string } | null>(null)
+  const [weekRoutinePreview, setWeekRoutinePreview] = useState<{ routineId: string; dayKey: string; start: string; end: string } | null>(null)
+  const [draggedEventId, setDraggedEventId] = useState<string | null>(null)
+  const draggingEventId = useRef<string | null>(null)
+  const draggingRoutineId = useRef<string | null>(null)
+  const lastResizeEndSlot = useRef<number | null>(null)
+  const resizeIntent = useRef(false)
+  const suppressResizeClick = useRef(false)
+  const resizePreviewEndSlot = useRef<number | null>(null)
+  const [resizePreviewEnd, setResizePreviewEnd] = useState<string | null>(null)
   const [session, setSession] = useState<Session | null>(null)
-  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login')
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
   const [authMessage, setAuthMessage] = useState('')
-  const [allowedEmails, setAllowedEmails] = useState<string[]>(() => getAllowedEmailsFromStorage())
-  const [adminEmailInput, setAdminEmailInput] = useState('')
-  const [activePanel, setActivePanel] = useState<'calendar' | 'manage'>('calendar')
   const [newRoutine, setNewRoutine] = useState({
     name: '',
     category: '',
     color: pastelPalette[0],
     monthlyGoal: 4,
   })
+  const [routinePanelName, setRoutinePanelName] = useState('Panel')
+  const [draggedRoutineId, setDraggedRoutineId] = useState<string | null>(null)
+  const routinePressTimer = useRef<number | null>(null)
   const [eventDraft, setEventDraft] = useState({
     title: '',
     date: toDateKey(new Date()),
+    endDate: toDateKey(new Date()),
     start: '09:00',
     end: '10:00',
     location: '',
     description: '',
     color: pastelPalette[0],
   })
-
-  useEffect(() => {
-    const nextAllowedEmails = getAllowedEmailsFromStorage()
-    setAllowedEmails(nextAllowedEmails)
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(ALLOWED_EMAILS_KEY, JSON.stringify(nextAllowedEmails))
-    }
-  }, [])
 
   useEffect(() => {
     const loadSession = async () => {
@@ -295,6 +326,7 @@ function App() {
         id: row.id,
         title: row.title,
         date: row.start_date,
+        endDate: row.end_date ?? row.start_date,
         start: row.start_time ?? '09:00',
         end: row.end_time ?? '10:00',
         color: pastelPalette[0],
@@ -323,20 +355,6 @@ function App() {
     setSelectedDate(new Date())
   }
 
-  const isEmailAllowed = (email: string) => {
-    const normalized = normalizeEmail(email)
-    return normalized === ADMIN_EMAIL || allowedEmails.includes(normalized)
-  }
-
-  const persistAllowedEmails = (nextEmails: string[]) => {
-    const normalized = Array.from(new Set(nextEmails.map((email) => normalizeEmail(email)).filter(Boolean)))
-    const withAdmin = normalized.includes(ADMIN_EMAIL) ? normalized : [ADMIN_EMAIL, ...normalized]
-    setAllowedEmails(withAdmin)
-    if (typeof window !== 'undefined') {
-      window.localStorage.setItem(ALLOWED_EMAILS_KEY, JSON.stringify(withAdmin))
-    }
-  }
-
   const handleAuthSubmit = async () => {
     if (!hasSupabaseConfig) {
       setAuthMessage('Supabase 환경 변수가 아직 설정되지 않았습니다. .env에 VITE_SUPABASE_URL과 VITE_SUPABASE_ANON_KEY를 넣어주세요.')
@@ -356,34 +374,8 @@ function App() {
       return
     }
 
-    if (!isEmailAllowed(email)) {
-      setAuthMessage('허용된 이메일만 가입/로그인이 가능합니다. 관리자에게 이메일 등록을 요청해주세요.')
-      return
-    }
-
     setAuthLoading(true)
     setAuthMessage('')
-
-    if (authMode === 'signup') {
-      const { data, error } = await supabase.auth.signUp({ email, password })
-
-      setAuthLoading(false)
-
-      if (error) {
-        setAuthMessage(error.message)
-        return
-      }
-
-      if (data.session) {
-        setSession(data.session)
-        setAuthMessage('회원가입이 완료되었습니다.')
-        return
-      }
-
-      setAuthMessage('회원가입이 완료되었습니다. 확인 이메일을 확인한 뒤 로그인해 주세요.')
-      setAuthMode('login')
-      return
-    }
 
     const { data, error } = await supabase.auth.signInWithPassword({ email, password })
 
@@ -403,13 +395,14 @@ function App() {
     setSession(null)
   }
 
-  const addRoutineToCalendar = (date: Date, routine: Routine) => {
+  const addRoutineToCalendar = (date: Date, routine: Routine, startTime = '09:00') => {
     const localEvent: EventItem = {
       id: createClientId('local-event'),
       title: routine.name,
       date: toDateKey(date),
-      start: '09:00',
-      end: '10:00',
+      endDate: toDateKey(date),
+      start: startTime,
+      end: addMinutesToTime(startTime, 60),
       color: routine.color,
       category: routine.category,
     }
@@ -423,8 +416,8 @@ function App() {
       user_id: session.user.id,
       title: routine.name,
       start_date: toDateKey(date),
-      start_time: '09:00',
-      end_time: '10:00',
+      start_time: startTime,
+      end_time: addMinutesToTime(startTime, 60),
       end_date: toDateKey(date),
       location: null,
       description: null,
@@ -441,8 +434,8 @@ function App() {
           id: savedEvent.id,
           title: savedEvent.title,
           date: savedEvent.start_date,
-          start: savedEvent.start_time ?? '09:00',
-          end: savedEvent.end_time ?? '10:00',
+          start: savedEvent.start_time ?? startTime,
+          end: savedEvent.end_time ?? addMinutesToTime(startTime, 60),
           color: routine.color,
           category: routine.category,
           location: savedEvent.location ?? undefined,
@@ -452,47 +445,93 @@ function App() {
     })
   }
 
-  const toggleRoutineComplete = async (routineId: string) => {
+  const moveEventToDate = async (eventId: string, targetDate: Date, startTime?: string) => {
+    const target = events.find((event) => event.id === eventId)
+    if (!target) return
+
+    const durationMinutes = getEventDurationMinutes(target)
+    const nextDate = toDateKey(targetDate)
+    const nextStartTime = startTime ?? target.start
+    const [nextHour, nextMinute] = nextStartTime.split(':').map(Number)
+    const nextEndTotalMinutes = nextHour * 60 + nextMinute + durationMinutes
+    const nextEndDate = addDaysToDateKey(nextDate, Math.floor(nextEndTotalMinutes / 1440))
+    const nextEndTime = formatMinutesAsTime(nextEndTotalMinutes)
+
+    setEvents((current) => current.map((event) => event.id === eventId
+      ? { ...event, date: nextDate, endDate: nextEndDate, start: nextStartTime, end: nextEndTime }
+      : event))
+
+    if (session?.user.id && !eventId.startsWith('local-')) {
+      await supabase.from('events')
+        .update({ start_date: nextDate, end_date: nextEndDate, start_time: nextStartTime, end_time: nextEndTime })
+        .eq('id', eventId)
+        .eq('user_id', session.user.id)
+    }
+  }
+
+  const getDroppedWeekStartTime = (event: DragEvent<HTMLDivElement>) => {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const quarter = Math.min(3, Math.floor(((event.clientY - bounds.top) / bounds.height) * 4))
+    const hour = Number(event.currentTarget.dataset.hour)
+    return formatMinutesAsTime(hour * 60 + quarter * 15)
+  }
+
+  const updateWeekDragPreview = (event: DragEvent<HTMLDivElement>, day: Date) => {
+    const eventId = draggingEventId.current
+    const start = getDroppedWeekStartTime(event)
+    const [hour, minute] = start.split(':').map(Number)
+    if (eventId) {
+      const target = events.find((item) => item.id === eventId)
+      if (!target) return
+      const end = formatMinutesAsTime(hour * 60 + minute + getEventDurationMinutes(target))
+      setWeekDragPreview({ eventId, dayKey: toDateKey(day), start, end })
+      setWeekRoutinePreview(null)
+      return
+    }
+
+    const routineId = draggingRoutineId.current
+    if (!routineId) return
+    const routine = routines.find((item) => item.id === routineId)
+    if (!routine) return
+    setWeekRoutinePreview({ routineId, dayKey: toDateKey(day), start, end: formatMinutesAsTime(hour * 60 + minute + 30) })
+    setWeekDragPreview(null)
+  }
+
+  const setRoutineProgress = async (routineId: string, nextCurrent: number) => {
     const target = routines.find((routine) => routine.id === routineId)
     if (!target) return
 
-    const nextCompleted = !target.completed
+    const clampedCurrent = Math.max(0, Math.min(target.monthlyGoal, nextCurrent))
+    if (clampedCurrent === target.current) return
 
-    setRoutines((current) => current.map((routine) => {
-      if (routine.id !== routineId) return routine
-
-      const nextCurrent = nextCompleted ? Math.min(routine.monthlyGoal, routine.current + 1) : Math.max(0, routine.current - 1)
-      return {
-        ...routine,
-        completed: nextCompleted,
-        current: nextCurrent,
-      }
-    }))
+    setRoutines((current) => current.map((routine) => routine.id === routineId
+      ? { ...routine, current: clampedCurrent, completed: clampedCurrent >= routine.monthlyGoal }
+      : routine))
 
     if (!session?.user.id) return
 
     const today = toDateKey(new Date())
-    const { data: existingRows, error: lookupError } = await supabase
-      .from('routine_completions')
-      .select('id')
-      .eq('user_id', session.user.id)
-      .eq('routine_id', routineId)
-      .eq('completed_date', today)
-
-    if (lookupError) {
-      return
+    if (clampedCurrent < target.current) {
+      const { data } = await supabase.from('routine_completions').select('id').eq('user_id', session.user.id).eq('routine_id', routineId).eq('completed_date', today)
+      if (data?.[0]) await supabase.from('routine_completions').delete().eq('id', data[0].id)
+    } else {
+      await supabase.from('routine_completions').insert({ user_id: session.user.id, routine_id: routineId, completed_date: today })
     }
+  }
 
-    if (existingRows && existingRows.length > 0) {
-      await supabase.from('routine_completions').delete().eq('id', existingRows[0].id)
-      return
+  const startRoutineLongPress = (routineId: string) => {
+    routinePressTimer.current = window.setTimeout(() => {
+      if (window.confirm('이 루틴을 삭제하시겠습니까?')) {
+        void deleteRoutine(routineId)
+      }
+    }, 650)
+  }
+
+  const cancelRoutineLongPress = () => {
+    if (routinePressTimer.current !== null) {
+      window.clearTimeout(routinePressTimer.current)
+      routinePressTimer.current = null
     }
-
-    await supabase.from('routine_completions').insert({
-      user_id: session.user.id,
-      routine_id: routineId,
-      completed_date: today,
-    })
   }
 
   const deleteRoutine = async (routineId: string) => {
@@ -556,13 +595,16 @@ function App() {
     setShowAddForm(false)
   }
 
-  const openNewEventForm = (date: Date = selectedDate) => {
+  const openNewEventForm = (date: Date = selectedDate, start = '09:00', end = '09:30', endDate = toDateKey(date)) => {
+    setSelectedDate(date)
+    setWeekSelection(null)
     setEditingEventId(null)
     setEventDraft({
       title: '',
       date: toDateKey(date),
-      start: '09:00',
-      end: '10:00',
+      endDate,
+      start,
+      end,
       location: '',
       description: '',
       color: pastelPalette[0],
@@ -570,11 +612,130 @@ function App() {
     setShowEventForm(true)
   }
 
+  const getWeekSlot = (event: MouseEvent<HTMLDivElement>, hour: number) => {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const isSecondHalf = event.clientY - bounds.top >= bounds.height / 2
+    return hour * 2 + (isSecondHalf ? 1 : 0)
+  }
+
+  const getWeekQuarterSlot = (event: MouseEvent<HTMLDivElement>, hour: number) => {
+    const bounds = event.currentTarget.getBoundingClientRect()
+    const quarter = Math.min(3, Math.floor(((event.clientY - bounds.top) / bounds.height) * 4))
+    return hour * 4 + quarter
+  }
+
+  const handleWeekCellMouseDown = (day: Date, slot: number) => {
+    setWeekSelection(null)
+    const selection = { dayKey: toDateKey(day), hour: slot }
+    setWeekDragStart(selection)
+    setWeekDragEnd(selection)
+  }
+
+  const handleWeekCellMouseEnter = (day: Date, slot: number, quarterSlot = slot) => {
+    if (weekResize?.dayKey === toDateKey(day)) {
+      const nextEndSlot = Math.max(weekResize.startSlot + 1, quarterSlot + 1)
+      if (lastResizeEndSlot.current === nextEndSlot) return
+      lastResizeEndSlot.current = nextEndSlot
+      resizePreviewEndSlot.current = nextEndSlot
+      setResizePreviewEnd(formatMinutesAsTime(nextEndSlot * 15))
+      return
+    }
+
+    if (weekDragStart?.dayKey === toDateKey(day)) {
+      setWeekDragEnd({ dayKey: toDateKey(day), hour: slot })
+    }
+  }
+
+  const handleWeekCellMouseUp = (day: Date, slot: number) => {
+    if (weekResize) {
+      finishWeekResize()
+      return
+    }
+
+    if (!weekDragStart || weekDragStart.dayKey !== toDateKey(day)) {
+      setWeekDragStart(null)
+      setWeekDragEnd(null)
+      return
+    }
+
+    const firstSlot = Math.min(weekDragStart.hour, slot)
+    const lastSlot = Math.max(weekDragStart.hour, slot)
+    openNewEventForm(day, formatMinutesAsTime(firstSlot * 30), formatMinutesAsTime((lastSlot + 1) * 30))
+    setWeekSelection({ dayKey: toDateKey(day), startSlot: firstSlot, endSlot: lastSlot + 1 })
+    setWeekDragStart(null)
+    setWeekDragEnd(null)
+  }
+
+  const startWeekEventResize = (event: EventItem) => {
+    const { startMinutes, endMinutes } = getEventTimeRange(event)
+    resizeIntent.current = true
+    lastResizeEndSlot.current = null
+    resizePreviewEndSlot.current = Math.ceil(endMinutes / 15)
+    setResizePreviewEnd(event.end)
+    setWeekResize({ eventId: event.id, dayKey: event.date, startSlot: Math.floor(startMinutes / 15) })
+  }
+
+  const finishWeekResize = () => {
+    const resizedEvent = weekResize && events.find((event) => event.id === weekResize.eventId)
+    const nextEnd = resizedEvent && resizePreviewEndSlot.current !== null
+      ? formatMinutesAsTime(resizePreviewEndSlot.current * 15)
+      : resizedEvent?.end
+    if (resizedEvent && nextEnd) {
+      setEvents((current) => current.map((event) => event.id === resizedEvent.id ? { ...event, end: nextEnd } : event))
+      if (session?.user.id && !resizedEvent.id.startsWith('local-')) {
+        void supabase.from('events').update({ end_time: nextEnd }).eq('id', resizedEvent.id).eq('user_id', session.user.id)
+      }
+    }
+    lastResizeEndSlot.current = null
+    resizePreviewEndSlot.current = null
+    setResizePreviewEnd(null)
+    resizeIntent.current = false
+    suppressResizeClick.current = true
+    setWeekResize(null)
+  }
+
+  useEffect(() => {
+    if (!weekResize) return
+
+    const handleWindowPointerMove = (pointerEvent: globalThis.PointerEvent) => {
+      if (pointerEvent.buttons !== 1) {
+        finishWeekResize()
+        return
+      }
+
+      const target = document.elementsFromPoint(pointerEvent.clientX, pointerEvent.clientY)
+        .map((element) => element.closest('[data-week-cell]'))
+        .find((cell): cell is HTMLElement => cell !== null) ?? null
+      if (!target || target.dataset.dayKey !== weekResize.dayKey) return
+
+      const hour = Number(target.dataset.hour)
+      const bounds = target.getBoundingClientRect()
+      const quarter = Math.min(3, Math.floor(((pointerEvent.clientY - bounds.top) / bounds.height) * 4))
+      const nextEndSlot = Math.max(weekResize.startSlot + 1, hour * 4 + quarter + 1)
+      if (lastResizeEndSlot.current === nextEndSlot) return
+      lastResizeEndSlot.current = nextEndSlot
+      resizePreviewEndSlot.current = nextEndSlot
+      setResizePreviewEnd(formatMinutesAsTime(nextEndSlot * 15))
+    }
+
+    const handleWindowPointerUp = () => {
+      finishWeekResize()
+    }
+
+    window.addEventListener('pointermove', handleWindowPointerMove)
+    window.addEventListener('pointerup', handleWindowPointerUp)
+    return () => {
+      window.removeEventListener('pointermove', handleWindowPointerMove)
+      window.removeEventListener('pointerup', handleWindowPointerUp)
+    }
+  }, [events, session, weekResize])
+
   const openEventEditor = (event: EventItem) => {
     setEditingEventId(event.id)
     setEventDraft({
       title: event.title,
       date: event.date,
+      endDate: event.endDate ?? event.date,
       start: event.start,
       end: event.end,
       location: event.location ?? '',
@@ -591,6 +752,7 @@ function App() {
     const payload = {
       title,
       date: eventDraft.date,
+      endDate: eventDraft.endDate,
       start: eventDraft.start,
       end: eventDraft.end,
       location: stripEmpty(eventDraft.location),
@@ -613,9 +775,11 @@ function App() {
 
       setShowEventForm(false)
       setEditingEventId(null)
+      setWeekSelection(null)
       setEventDraft({
         title: '',
         date: toDateKey(selectedDate),
+        endDate: toDateKey(selectedDate),
         start: '09:00',
         end: '10:00',
         location: '',
@@ -631,7 +795,7 @@ function App() {
       location: payload.location || null,
       description: payload.description || null,
       start_date: payload.date,
-      end_date: payload.date,
+      end_date: payload.endDate,
       start_time: payload.start,
       end_time: payload.end,
       is_routine_event: false,
@@ -645,6 +809,7 @@ function App() {
           id: data.id,
           title: data.title,
           date: data.start_date,
+          endDate: data.end_date ?? data.start_date,
           start: data.start_time ?? '09:00',
           end: data.end_time ?? '10:00',
           color: payload.color,
@@ -661,6 +826,7 @@ function App() {
           id: data.id,
           title: data.title,
           date: data.start_date,
+          endDate: data.end_date ?? data.start_date,
           start: data.start_time ?? '09:00',
           end: data.end_time ?? '10:00',
           color: payload.color,
@@ -673,9 +839,11 @@ function App() {
 
     setShowEventForm(false)
     setEditingEventId(null)
+    setWeekSelection(null)
     setEventDraft({
       title: '',
       date: toDateKey(selectedDate),
+      endDate: toDateKey(selectedDate),
       start: '09:00',
       end: '10:00',
       location: '',
@@ -696,60 +864,20 @@ function App() {
   }
 
   const currentHeaderLabel = view === 'month' ? formatMonth(selectedDate) : formatWeekRange(selectedDate)
-  const isAdmin = session?.user.email?.toLowerCase() === ADMIN_EMAIL
-
-  const addAllowedEmail = () => {
-    const normalized = normalizeEmail(adminEmailInput)
-    if (!normalized || !normalized.includes('@')) {
-      return
-    }
-
-    persistAllowedEmails([...allowedEmails, normalized])
-    setAdminEmailInput('')
-  }
-
-  const removeAllowedEmail = (email: string) => {
-    const next = allowedEmails.filter((item) => item !== normalizeEmail(email))
-    persistAllowedEmails(next)
-  }
-
   if (!session) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-[#f4f6fb] p-6">
         <div className="w-full max-w-md rounded-[28px] border border-slate-200 bg-white p-6 shadow-sm">
-          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-400">Personal planner</p>
-          <h1 className="mt-3 text-3xl font-semibold text-slate-800">Login</h1>
-          <p className="mt-2 text-sm text-slate-500">Use your email to sign in securely with Supabase Auth.</p>
+          <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-400">ZIN PLANNER</p>
+          <h1 className="mt-3 text-3xl font-semibold text-slate-800">로그인</h1>
+          <p className="mt-2 text-sm text-slate-500">등록된 계정으로 로그인해주세요.</p>
 
           <div className="mt-6 space-y-3">
-            <div className="flex gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
-              <button
-                type="button"
-                onClick={() => setAuthMode('login')}
-                className={[
-                  'flex-1 rounded-lg px-3 py-2 text-sm font-medium transition',
-                  authMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500',
-                ].join(' ')}
-              >
-                로그인
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthMode('signup')}
-                className={[
-                  'flex-1 rounded-lg px-3 py-2 text-sm font-medium transition',
-                  authMode === 'signup' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500',
-                ].join(' ')}
-              >
-                회원가입
-              </button>
-            </div>
-
             <input
               type="email"
               value={authEmail}
               onChange={(event) => setAuthEmail(event.target.value)}
-              placeholder="you@example.com"
+              placeholder="이메일 주소"
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none placeholder:text-slate-400"
             />
 
@@ -767,7 +895,7 @@ function App() {
               disabled={authLoading}
               className="w-full rounded-xl bg-slate-800 px-4 py-3 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {authLoading ? '처리 중...' : authMode === 'login' ? '로그인' : '회원가입'}
+              {authLoading ? '처리 중...' : '로그인'}
             </button>
           </div>
 
@@ -790,45 +918,39 @@ function App() {
   return (
     <div className="min-h-screen bg-[#f4f6fb] p-4 md:p-6">
       <div className="mx-auto max-w-[1500px] rounded-[28px] border border-slate-200 bg-white/80 p-4 backdrop-blur-sm md:p-6">
-        <header className="mb-5 flex flex-col gap-4 border-b border-slate-200 pb-4 md:flex-row md:items-center md:justify-between">
+        <header className="mb-5 grid gap-4 border-b border-slate-200 pb-4 md:grid-cols-[1fr_auto] md:items-center">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-400">Personal planner</p>
-            <h1 className="mt-1 text-2xl font-semibold text-slate-800 md:text-[2rem]">Calendar</h1>
+            <p className="text-xs font-semibold uppercase tracking-[0.24em] text-slate-400">ZIN PLANNER</p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 md:justify-end">
             <div className="inline-flex rounded-full border border-slate-200 bg-slate-50 p-1">
               {(['month', 'week'] as const).map((mode) => (
                 <button
                   key={mode}
                   type="button"
-                  onClick={() => setView(mode)}
+                  onClick={() => {
+                    if (mode === 'week') {
+                      setSelectedDate(new Date())
+                    }
+                    setView(mode)
+                  }}
                   className={[
                     'rounded-full px-3 py-1.5 text-sm font-medium transition',
                     view === mode ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-700',
                   ].join(' ')}
                 >
-                  {mode === 'month' ? 'Month' : 'Week'}
+                  {mode === 'month' ? '월간' : '주간'}
                 </button>
               ))}
             </div>
-
-            {isAdmin && (
-              <button
-                type="button"
-                onClick={() => setActivePanel((current) => current === 'manage' ? 'calendar' : 'manage')}
-                className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
-              >
-                관리
-              </button>
-            )}
 
             <button
               type="button"
               onClick={goToToday}
               className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
             >
-              Today
+              오늘
             </button>
 
             <div className="flex items-center gap-1 rounded-full border border-slate-200 bg-white p-1">
@@ -842,66 +964,23 @@ function App() {
               onClick={handleSignOut}
               className="rounded-full border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50"
             >
-              Logout
+              로그아웃
             </button>
           </div>
         </header>
 
-        <div className="mb-4 flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-4 py-3">
-          <div>
-            <div className="text-[10px] uppercase tracking-[0.16em] text-slate-400">Signed in as</div>
-            <div className="text-sm font-semibold text-slate-700">{session.user.email}</div>
-          </div>
-          <div className="text-xs text-slate-500">{isAdmin ? '관리자 계정' : 'User-scoped calendar data'}</div>
-        </div>
+        <h1 className="mb-4 px-1 text-center text-2xl font-semibold text-slate-800 md:text-[2rem]">CALENDAR</h1>
 
-        {isAdmin && activePanel === 'manage' ? (
-          <div className="mb-5 rounded-[24px] border border-slate-200 bg-white p-5">
-            <h2 className="text-xl font-semibold text-slate-800">관리</h2>
-            <p className="mt-2 text-sm text-slate-500">허용된 이메일만 가입할 수 있도록 관리합니다.</p>
-
-            <div className="mt-5 flex flex-col gap-3 md:flex-row">
-              <input
-                type="email"
-                value={adminEmailInput}
-                onChange={(event) => setAdminEmailInput(event.target.value)}
-                placeholder="new-user@example.com"
-                className="flex-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none"
-              />
-              <button
-                type="button"
-                onClick={addAllowedEmail}
-                className="rounded-xl bg-slate-800 px-4 py-3 text-sm font-medium text-white"
-              >
-                이메일 추가
-              </button>
-            </div>
-
-            <div className="mt-5 space-y-2">
-              {allowedEmails.map((email) => (
-                <div key={email} className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
-                  <span>{email}</span>
-                  {email !== ADMIN_EMAIL && (
-                    <button
-                      type="button"
-                      onClick={() => removeAllowedEmail(email)}
-                      className="text-xs font-medium text-red-500"
-                    >
-                      삭제
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-5 xl:flex-row">
+        <div className="flex flex-col gap-5 xl:flex-row">
             <main className="flex-1 overflow-hidden rounded-[24px] border border-slate-200 bg-white">
               {view === 'month' ? (
                 <>
                   <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50/80">
-                    {weekdayLabels.map((label) => (
-                      <div key={label} className="px-3 py-3 text-center text-xs font-semibold uppercase tracking-[0.12em] text-slate-500">
+                    {weekdayLabels.map((label, index) => (
+                      <div key={label} className={[
+                        'px-3 py-3 text-center text-xs font-semibold uppercase tracking-[0.12em]',
+                        index === 0 ? 'text-red-500' : index === 6 ? 'text-blue-500' : 'text-slate-500',
+                      ].join(' ')}>
                         {label}
                       </div>
                     ))}
@@ -916,14 +995,17 @@ function App() {
                       return (
                         <div
                           key={toDateKey(date)}
-                          onClick={() => setSelectedDate(date)}
+                          onClick={() => openNewEventForm(date)}
                           onDragOver={(event) => event.preventDefault()}
                           onDrop={(event) => {
                             event.preventDefault()
                             const routineId = event.dataTransfer.getData('routine-id')
+                            const eventId = event.dataTransfer.getData('event-id')
                             const match = routines.find((item) => item.id === routineId)
                             if (match) {
                               addRoutineToCalendar(date, match)
+                            } else if (eventId) {
+                              void moveEventToDate(eventId, date)
                             }
                           }}
                           className={[
@@ -936,21 +1018,12 @@ function App() {
                             <span
                               className={[
                                 'inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold',
-                                isToday ? 'bg-[#dfeafc] text-slate-800' : 'text-inherit',
+                                isToday ? 'bg-[#dfeafc]' : '',
+                                date.getDay() === 0 ? 'text-red-500' : date.getDay() === 6 ? 'text-blue-500' : isToday ? 'text-slate-800' : 'text-inherit',
                               ].join(' ')}
                             >
                               {date.getDate()}
                             </span>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                openNewEventForm(date)
-                              }}
-                              className="text-[10px] font-medium text-slate-400 hover:text-slate-700"
-                            >
-                              +
-                            </button>
                           </div>
 
                           <div className="space-y-1.5">
@@ -958,6 +1031,11 @@ function App() {
                               <button
                                 key={event.id}
                                 type="button"
+                                draggable
+                                onDragStart={(dragEvent) => {
+                                  dragEvent.dataTransfer.effectAllowed = 'move'
+                                  dragEvent.dataTransfer.setData('event-id', event.id)
+                                }}
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   openEventEditor(event)
@@ -982,61 +1060,202 @@ function App() {
                 <div className="overflow-x-auto">
                   <div className="min-w-[880px]">
                     <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-slate-200 bg-slate-50/80">
-                      <div className="border-r border-slate-200 px-2 py-3 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">Time</div>
+                      <div className="border-r border-slate-200 px-2 py-3 text-left text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-400">시간</div>
                       {weekDays.map((day) => {
                         const key = toDateKey(day)
                         const isToday = key === toDateKey(new Date())
                         return (
                           <div key={key} className={['border-r border-slate-200 px-2 py-3 text-center', isToday ? 'bg-[#f2f6ff]' : ''].join(' ')}>
-                            <div className="text-[10px] uppercase tracking-[0.12em] text-slate-400">{weekdayLabels[day.getDay()]}</div>
-                            <div className={['mt-1 text-sm font-semibold', isToday ? 'text-slate-800' : 'text-slate-600'].join(' ')}>{day.getDate()}</div>
+                            <div className={[
+                              'text-[10px] uppercase tracking-[0.12em]',
+                              day.getDay() === 0 ? 'text-red-500' : day.getDay() === 6 ? 'text-blue-500' : 'text-slate-400',
+                            ].join(' ')}>{weekdayLabels[day.getDay()]}</div>
+                            <div className={[
+                              'mt-1 text-sm font-semibold',
+                              isToday ? 'text-slate-800' : day.getDay() === 0 ? 'text-red-500' : day.getDay() === 6 ? 'text-blue-500' : 'text-slate-600',
+                            ].join(' ')}>{day.getDate()}</div>
                           </div>
                         )
                       })}
                     </div>
 
-                    <div className="max-h-[720px] overflow-y-auto">
+                    <div className="relative max-h-[720px] overflow-y-auto">
                       {hours.map((hour) => (
-                        <div key={hour} className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-slate-200 last:border-b-0">
+                        <div key={hour} className="grid h-[68px] grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-slate-200 last:border-b-0">
                           <div className="border-r border-slate-200 bg-slate-50/60 px-2 py-2 text-[10px] text-slate-400">{String(hour).padStart(2, '0')}:00</div>
                           {weekDays.map((day) => {
                             const dayKey = toDateKey(day)
-                            const dayEvents = events.filter((event) => event.date === dayKey)
-
+                            const cellStartSlot = hour * 2
+                            const cellEndSlot = cellStartSlot + 2
+                            const activeStartSlot = weekSelection?.dayKey === dayKey
+                              ? weekSelection.startSlot
+                              : weekDragStart?.dayKey === dayKey && weekDragEnd?.dayKey === dayKey
+                                ? Math.min(weekDragStart.hour, weekDragEnd.hour)
+                                : null
+                            const activeEndSlot = weekSelection?.dayKey === dayKey
+                              ? weekSelection.endSlot
+                              : weekDragStart?.dayKey === dayKey && weekDragEnd?.dayKey === dayKey
+                                ? Math.max(weekDragStart.hour, weekDragEnd.hour) + 1
+                                : null
+                            const selectionStartSlot = activeStartSlot === null ? null : Math.max(cellStartSlot, activeStartSlot)
+                            const selectionEndSlot = activeEndSlot === null ? null : Math.min(cellEndSlot, activeEndSlot)
+                            const hasSelection = selectionStartSlot !== null && selectionEndSlot !== null && selectionStartSlot < selectionEndSlot
                             return (
                               <div
                                 key={`${dayKey}-${hour}`}
-                                onDragOver={(event) => event.preventDefault()}
+                                data-week-cell
+                                data-day-key={dayKey}
+                                data-hour={hour}
+                                onMouseDown={(mouseEvent) => handleWeekCellMouseDown(day, getWeekSlot(mouseEvent, hour))}
+                                onMouseEnter={(mouseEvent) => handleWeekCellMouseEnter(day, getWeekSlot(mouseEvent, hour), getWeekQuarterSlot(mouseEvent, hour))}
+                                onMouseUp={(mouseEvent) => handleWeekCellMouseUp(day, getWeekSlot(mouseEvent, hour))}
+                                onDragOver={(event) => {
+                                  event.preventDefault()
+                                  updateWeekDragPreview(event, day)
+                                }}
                                 onDrop={(event) => {
                                   event.preventDefault()
                                   const routineId = event.dataTransfer.getData('routine-id')
+                                  const eventId = event.dataTransfer.getData('event-id')
                                   const match = routines.find((item) => item.id === routineId)
                                   if (match) {
-                                    addRoutineToCalendar(day, match)
+                                    addRoutineToCalendar(day, match, formatMinutesAsTime(getWeekSlot(event, hour) * 30))
+                                  } else if (eventId) {
+                                    void moveEventToDate(eventId, day, getDroppedWeekStartTime(event))
                                   }
+                                  draggingEventId.current = null
+                                  draggingRoutineId.current = null
+                                  setDraggedRoutineId(null)
+                                  setDraggedEventId(null)
+                                  setWeekDragPreview(null)
+                                  setWeekRoutinePreview(null)
                                 }}
-                                className="min-h-[68px] border-r border-slate-200 bg-white p-1"
+                                className="relative h-[68px] select-none border-r border-slate-200 bg-white p-1"
                               >
-                                {dayEvents
-                                  .filter((event) => {
-                                    const { startMinutes } = getEventTimeRange(event)
-                                    return Math.floor(startMinutes / 60) === hour
-                                  })
-                                  .map((event) => (
-                                    <div
-                                      key={event.id}
-                                      className="rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700"
-                                      style={{ backgroundColor: event.color, borderLeft: `3px solid ${event.color}` }}
-                                    >
-                                      <div className="font-semibold">{event.title}</div>
-                                      <div className="text-[9px] opacity-80">{event.start} - {event.end}</div>
-                                    </div>
-                                  ))}
+                                {hasSelection && (
+                                  <div
+                                    className="pointer-events-none absolute inset-x-0 z-0 bg-[#dfeafc] ring-1 ring-inset ring-[#8aaee8]"
+                                    style={{
+                                      top: `${((selectionStartSlot - cellStartSlot) / 2) * 100}%`,
+                                      height: `${((selectionEndSlot - selectionStartSlot) / 2) * 100}%`,
+                                    }}
+                                  />
+                                )}
                               </div>
                             )
                           })}
                         </div>
                       ))}
+                      <div className="pointer-events-none absolute inset-x-0 top-0 grid h-[1632px] grid-cols-[56px_repeat(7,minmax(0,1fr))]">
+                        <div />
+                        {weekDays.map((day) => {
+                          const dayKey = toDateKey(day)
+                          const dayEvents = events.filter((event) => event.date === dayKey)
+                          return (
+                            <div key={dayKey} className="relative">
+                              {dayEvents.map((event) => (
+                                <div
+                                  key={event.id}
+                                  draggable={!weekResize || weekResize.eventId !== event.id}
+                                  onPointerDown={() => {
+                                    if (!weekResize) suppressResizeClick.current = false
+                                  }}
+                                  onDragStart={(dragEvent) => {
+                                    if (resizeIntent.current) {
+                                      dragEvent.preventDefault()
+                                      return
+                                    }
+                                    dragEvent.dataTransfer.effectAllowed = 'move'
+                                    dragEvent.dataTransfer.setData('event-id', event.id)
+                                    draggingEventId.current = event.id
+                                    draggingRoutineId.current = null
+                                    setDraggedEventId(event.id)
+                                  }}
+                                  onDragEnd={() => {
+                                    draggingEventId.current = null
+                                    draggingRoutineId.current = null
+                                    setDraggedEventId(null)
+                                    setWeekDragPreview(null)
+                                    setWeekRoutinePreview(null)
+                                  }}
+                                  onClick={() => {
+                                    if (suppressResizeClick.current) {
+                                      suppressResizeClick.current = false
+                                      return
+                                    }
+                                    openEventEditor(event)
+                                  }}
+                                  className={[
+                                    'pointer-events-auto absolute overflow-hidden rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700',
+                                    draggedEventId === event.id ? 'opacity-0' : '',
+                                  ].join(' ')}
+                                  style={getWeekEventBlockStyle(
+                                    event,
+                                    weekResize?.eventId === event.id ? resizePreviewEnd ?? undefined : undefined,
+                                  )}
+                                >
+                                  <div className="font-semibold">{event.title}</div>
+                                  <div className="text-[9px] opacity-80">{event.start} - {event.end}</div>
+                                  <div
+                                    className="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"
+                                    onPointerDown={(pointerEvent) => {
+                                      pointerEvent.preventDefault()
+                                      pointerEvent.stopPropagation()
+                                      pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId)
+                                      startWeekEventResize(event)
+                                    }}
+                                    onDragStart={(dragEvent) => {
+                                      dragEvent.preventDefault()
+                                      dragEvent.stopPropagation()
+                                    }}
+                                    aria-label="일정 종료 시간 조절"
+                                  />
+                                </div>
+                              ))}
+                              {weekDragPreview?.dayKey === dayKey && (() => {
+                                const previewEvent = events.find((event) => event.id === weekDragPreview.eventId)
+                                if (!previewEvent) return null
+                                return (
+                                  <div
+                                    className="pointer-events-none absolute overflow-hidden rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700"
+                                    style={getWeekEventBlockStyle({
+                                      ...previewEvent,
+                                      date: dayKey,
+                                      start: weekDragPreview.start,
+                                      end: weekDragPreview.end,
+                                    })}
+                                  >
+                                    <div className="font-semibold">{previewEvent.title}</div>
+                                    <div className="text-[9px] opacity-80">{weekDragPreview.start} - {weekDragPreview.end}</div>
+                                  </div>
+                                )
+                              })()}
+                              {weekRoutinePreview?.dayKey === dayKey && (() => {
+                                const previewRoutine = routines.find((routine) => routine.id === weekRoutinePreview.routineId)
+                                if (!previewRoutine) return null
+                                return (
+                                  <div
+                                    className="pointer-events-none absolute overflow-hidden rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700 opacity-60"
+                                    style={getWeekEventBlockStyle({
+                                      id: 'routine-preview',
+                                      title: previewRoutine.name,
+                                      date: dayKey,
+                                      endDate: dayKey,
+                                      start: weekRoutinePreview.start,
+                                      end: weekRoutinePreview.end,
+                                      color: previewRoutine.color,
+                                      category: previewRoutine.category,
+                                    })}
+                                  >
+                                    <div className="font-semibold">{previewRoutine.name}</div>
+                                    <div className="text-[9px] opacity-80">{weekRoutinePreview.start} - {weekRoutinePreview.end}</div>
+                                  </div>
+                                )
+                              })()}
+                            </div>
+                          )
+                        })}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1047,35 +1266,41 @@ function App() {
               <div className="rounded-[24px] border border-slate-200 bg-slate-50/80 p-4">
                 <div className="mb-4 flex items-center justify-between">
                   <div>
-                    <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">Routine</p>
-                    <h2 className="mt-1 text-lg font-semibold text-slate-800">Panel</h2>
+                    <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-400">ROUTINE</p>
+                    <input
+                      value={routinePanelName}
+                      onChange={(event) => setRoutinePanelName(event.target.value)}
+                      aria-label="패널 이름"
+                      className="mt-1 w-full max-w-[180px] bg-transparent text-lg font-semibold text-slate-800 outline-none"
+                    />
                   </div>
                   <button
                     type="button"
                     onClick={() => setShowAddForm(true)}
                     className="rounded-full bg-white px-2.5 py-1 text-xs font-medium text-slate-600 ring-1 ring-slate-200"
                   >
-                    + Add
+                    + 추가
                   </button>
                 </div>
 
                 {showAddForm && (
                   <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-3">
-                    <div className="mb-2 text-sm font-semibold text-slate-700">Create routine</div>
+                    <div className="mb-2 text-sm font-semibold text-slate-700">루틴 만들기</div>
                     <div className="space-y-2">
                       <input
                         value={newRoutine.name}
                         onChange={(event) => setNewRoutine((current) => ({ ...current, name: event.target.value }))}
-                        placeholder="Routine name"
+                        placeholder="루틴 이름"
                         className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none ring-0 placeholder:text-slate-400"
                       />
                       <input
                         value={newRoutine.category}
                         onChange={(event) => setNewRoutine((current) => ({ ...current, category: event.target.value }))}
-                        placeholder="Category (EN)"
+                        placeholder="분류"
                         className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm outline-none placeholder:text-slate-400"
                       />
                       <div className="flex items-center gap-2">
+                        <span className="text-xs font-medium text-slate-500">월간 목표</span>
                         <input
                           type="number"
                           min={1}
@@ -1083,7 +1308,7 @@ function App() {
                           onChange={(event) => setNewRoutine((current) => ({ ...current, monthlyGoal: Number(event.target.value) || 1 }))}
                           className="w-20 rounded-xl border border-slate-200 bg-slate-50 px-2 py-2 text-sm outline-none"
                         />
-                        <span className="text-xs text-slate-500">monthly goal</span>
+                        <span className="text-xs text-slate-500">회/일</span>
                       </div>
                       <div className="flex flex-wrap gap-2">
                         {pastelPalette.map((color) => (
@@ -1100,8 +1325,8 @@ function App() {
                         ))}
                       </div>
                       <div className="flex gap-2">
-                        <button type="button" onClick={() => void handleAddRoutine()} className="flex-1 rounded-xl bg-slate-800 px-3 py-2 text-sm font-medium text-white">Save</button>
-                        <button type="button" onClick={() => setShowAddForm(false)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600">Cancel</button>
+                        <button type="button" onClick={() => void handleAddRoutine()} className="flex-1 rounded-xl bg-slate-800 px-3 py-2 text-sm font-medium text-white">저장</button>
+                        <button type="button" onClick={() => setShowAddForm(false)} className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600">취소</button>
                       </div>
                     </div>
                   </div>
@@ -1112,11 +1337,29 @@ function App() {
                     <div
                       key={routine.id}
                       draggable
+                      onPointerDown={() => startRoutineLongPress(routine.id)}
+                      onPointerUp={cancelRoutineLongPress}
+                      onPointerLeave={cancelRoutineLongPress}
+                      onPointerCancel={cancelRoutineLongPress}
                       onDragStart={(event) => {
+                        cancelRoutineLongPress()
                         event.dataTransfer.effectAllowed = 'copy'
                         event.dataTransfer.setData('routine-id', routine.id)
+                        draggingRoutineId.current = routine.id
+                        setDraggedRoutineId(routine.id)
+                        draggingEventId.current = null
+                        setWeekDragPreview(null)
+                        setWeekRoutinePreview(null)
                       }}
-                      className="cursor-grab rounded-2xl border border-slate-200 bg-white p-3 active:cursor-grabbing"
+                      onDragEnd={() => {
+                        draggingRoutineId.current = null
+                        setDraggedRoutineId(null)
+                        setWeekRoutinePreview(null)
+                      }}
+                      className={[
+                        'cursor-grab rounded-2xl border border-slate-200 bg-white p-3 active:cursor-grabbing',
+                        draggedRoutineId === routine.id ? 'opacity-0' : '',
+                      ].join(' ')}
                     >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
@@ -1129,91 +1372,119 @@ function App() {
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
-                          <button type="button" onClick={() => void deleteRoutine(routine.id)} className="text-xs text-slate-400 hover:text-slate-600">Delete</button>
-                          <button type="button" onClick={() => void toggleRoutineComplete(routine.id)} className="text-xl transition hover:scale-105" aria-label={`Toggle routine ${routine.name}`}>
-                            {routine.completed ? '♥' : '♡'}
-                          </button>
+                        <span className="text-xs font-medium text-slate-500">{routine.current}/{routine.monthlyGoal}</span>
+                      </div>
+
+                      <div className="mt-2 flex min-h-7 items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-0.5">
+                          {Array.from({ length: routine.monthlyGoal }, (_, index) => (
+                            <button
+                              key={`${routine.id}-heart-${index}`}
+                              type="button"
+                              onPointerDown={(event) => {
+                                event.stopPropagation()
+                                cancelRoutineLongPress()
+                              }}
+                              onClick={() => void setRoutineProgress(routine.id, index < routine.current ? index : index + 1)}
+                              className="text-base leading-none transition hover:scale-110"
+                              aria-label={`${routine.name} ${index + 1}번째 완료 표시`}
+                            >
+                              {index < routine.current ? '♥' : '♡'}
+                            </button>
+                          ))}
                         </div>
-                      </div>
-
-                      <div className="mt-3 flex items-center justify-between text-xs text-slate-500">
-                        <span>Goal</span>
-                        <span className="font-medium text-slate-700">{routine.current}/{routine.monthlyGoal}</span>
-                      </div>
-
-                      <div className="mt-2 h-2 overflow-hidden rounded-full bg-slate-100">
-                        <div
-                          className="h-full rounded-full"
-                          style={{ width: `${Math.min((routine.current / routine.monthlyGoal) * 100, 100)}%`, backgroundColor: routine.accent }}
-                        />
                       </div>
                     </div>
                   ))}
                 </div>
               </div>
             </aside>
-          </div>
-        )}
+        </div>
 
         {showEventForm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/20 p-4 backdrop-blur-[2px]">
             <div className="w-full max-w-[520px] rounded-[28px] border border-slate-200 bg-white p-5">
               <div className="mb-4 flex items-center justify-between">
-                <h3 className="text-lg font-semibold text-slate-800">{editingEventId !== null ? 'Edit event' : 'Create event'}</h3>
-                <button type="button" onClick={() => setShowEventForm(false)} className="text-sm text-slate-500 hover:text-slate-700">Close</button>
+                <h3 className="text-lg font-semibold text-slate-800">{editingEventId !== null ? '일정 수정' : '일정 추가'}</h3>
+                <button type="button" onClick={() => { setShowEventForm(false); setWeekSelection(null) }} className="text-sm text-slate-500 hover:text-slate-700">닫기</button>
               </div>
 
               <div className="space-y-3">
-                <input
-                  value={eventDraft.title}
-                  onChange={(event) => setEventDraft((current) => ({ ...current, title: event.target.value }))}
-                  placeholder="Event title"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
-                />
+                <label className="block">
+                  <span className="mb-2 block text-xs font-medium text-slate-500">일정 제목</span>
+                  <input
+                    value={eventDraft.title}
+                    onChange={(event) => setEventDraft((current) => ({ ...current, title: event.target.value }))}
+                    placeholder="일정 제목을 입력하세요"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
+                  />
+                </label>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="date"
-                    value={eventDraft.date}
-                    onChange={(event) => setEventDraft((current) => ({ ...current, date: event.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
-                  />
-                  <div className="flex items-center gap-2">
+                  <label className="block">
+                    <span className="mb-2 block text-xs font-medium text-slate-500">시작 날짜</span>
                     <input
-                      type="time"
+                      type="text"
+                      value={eventDraft.date}
+                      onChange={(event) => setEventDraft((current) => ({ ...current, date: event.target.value }))}
+                      placeholder="연-월-일"
+                      inputMode="numeric"
+                      maxLength={10}
+                      pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-2 block text-xs font-medium text-slate-500">시작 시간</span>
+                    <select
                       value={eventDraft.start}
                       onChange={(event) => setEventDraft((current) => ({ ...current, start: event.target.value }))}
                       className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
-                    />
-                  </div>
+                    >
+                      {timeOptions.map((time) => <option key={time} value={time}>{time}</option>)}
+                    </select>
+                  </label>
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <input
-                    type="time"
-                    value={eventDraft.end}
-                    onChange={(event) => setEventDraft((current) => ({ ...current, end: event.target.value }))}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
-                  />
-                  <input
-                    value={eventDraft.location}
-                    onChange={(event) => setEventDraft((current) => ({ ...current, location: event.target.value }))}
-                    placeholder="Location"
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
-                  />
+                  <label className="block">
+                    <span className="mb-2 block text-xs font-medium text-slate-500">종료 날짜</span>
+                    <input
+                      type="text"
+                      value={eventDraft.endDate}
+                      onChange={(event) => setEventDraft((current) => ({ ...current, endDate: event.target.value }))}
+                      placeholder="연-월-일"
+                      inputMode="numeric"
+                      maxLength={10}
+                      pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}"
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="mb-2 block text-xs font-medium text-slate-500">종료 시간</span>
+                    <select
+                      value={eventDraft.end}
+                      onChange={(event) => setEventDraft((current) => ({ ...current, end: event.target.value }))}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none"
+                    >
+                      {timeOptions.map((time) => <option key={time} value={time}>{time}</option>)}
+                    </select>
+                  </label>
                 </div>
 
-                <textarea
-                  value={eventDraft.description}
-                  onChange={(event) => setEventDraft((current) => ({ ...current, description: event.target.value }))}
-                  rows={4}
-                  placeholder="Notes"
-                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
-                />
+                <label className="block">
+                  <span className="mb-2 block text-xs font-medium text-slate-500">설명</span>
+                  <textarea
+                    value={eventDraft.description}
+                    onChange={(event) => setEventDraft((current) => ({ ...current, description: event.target.value }))}
+                    rows={4}
+                    placeholder="일정에 대한 설명을 입력하세요"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm outline-none placeholder:text-slate-400"
+                  />
+                </label>
 
                 <div>
-                  <div className="mb-2 text-xs font-medium uppercase tracking-[0.14em] text-slate-500">Color</div>
+                  <div className="mb-2 text-xs font-medium uppercase tracking-[0.14em] text-slate-500">색상</div>
                   <div className="flex flex-wrap gap-2">
                     {pastelPalette.map((color) => (
                       <button
@@ -1233,11 +1504,11 @@ function App() {
                 <div className="flex gap-2 pt-2">
                   {editingEventId !== null && (
                     <button type="button" onClick={() => void deleteEvent(editingEventId)} className="rounded-xl bg-rose-50 px-3 py-2 text-sm font-medium text-rose-600">
-                      Delete
+                      삭제
                     </button>
                   )}
                   <button type="button" onClick={() => void saveEvent()} className="flex-1 rounded-xl bg-slate-800 px-3 py-2 text-sm font-medium text-white">
-                    Save
+                    저장
                   </button>
                 </div>
               </div>
