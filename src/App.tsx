@@ -171,7 +171,9 @@ function App() {
   const [showEventForm, setShowEventForm] = useState(false)
   const [editingEventId, setEditingEventId] = useState<string | null>(null)
   const [session, setSession] = useState<Session | null>(null)
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login')
   const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
   const [authLoading, setAuthLoading] = useState(false)
   const [authMessage, setAuthMessage] = useState('')
   const [newRoutine, setNewRoutine] = useState({
@@ -282,26 +284,50 @@ function App() {
     setSelectedDate(new Date())
   }
 
-  const handleMagicLink = async () => {
+  const handleAuthSubmit = async () => {
     if (!hasSupabaseConfig) {
       setAuthMessage('Supabase 환경 변수가 아직 설정되지 않았습니다. .env에 VITE_SUPABASE_URL과 VITE_SUPABASE_ANON_KEY를 넣어주세요.')
       return
     }
 
-    if (!authEmail.trim()) {
-      setAuthMessage('로그인할 이메일을 입력해주세요.')
+    const email = authEmail.trim()
+    const password = authPassword.trim()
+
+    if (!email) {
+      setAuthMessage('이메일을 입력해주세요.')
+      return
+    }
+
+    if (!password) {
+      setAuthMessage('비밀번호를 입력해주세요.')
       return
     }
 
     setAuthLoading(true)
     setAuthMessage('')
 
-    const { error } = await supabase.auth.signInWithOtp({
-      email: authEmail.trim(),
-      options: {
-        emailRedirectTo: `${window.location.origin}`,
-      },
-    })
+    if (authMode === 'signup') {
+      const { data, error } = await supabase.auth.signUp({ email, password })
+
+      setAuthLoading(false)
+
+      if (error) {
+        setAuthMessage(error.message)
+        return
+      }
+
+      if (data.session) {
+        setSession(data.session)
+        setAuthMessage('회원가입이 완료되었습니다.')
+        return
+      }
+
+      setAuthMessage('회원가입이 완료되었습니다. 확인 이메일을 확인한 뒤 로그인해 주세요.')
+      setAuthMode('login')
+      return
+    }
+
+    const { data, error } = await supabase.auth.signInWithPassword({ email, password })
 
     setAuthLoading(false)
 
@@ -310,7 +336,8 @@ function App() {
       return
     }
 
-    setAuthMessage('로그인 링크가 이메일로 전송되었습니다. 이메일을 확인하고 링크를 눌러주세요.')
+    setSession(data.session)
+    setAuthMessage('로그인되었습니다.')
   }
 
   const handleSignOut = async () => {
@@ -621,6 +648,29 @@ function App() {
           <p className="mt-2 text-sm text-slate-500">Use your email to sign in securely with Supabase Auth.</p>
 
           <div className="mt-6 space-y-3">
+            <div className="flex gap-2 rounded-xl border border-slate-200 bg-slate-50 p-1">
+              <button
+                type="button"
+                onClick={() => setAuthMode('login')}
+                className={[
+                  'flex-1 rounded-lg px-3 py-2 text-sm font-medium transition',
+                  authMode === 'login' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500',
+                ].join(' ')}
+              >
+                로그인
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthMode('signup')}
+                className={[
+                  'flex-1 rounded-lg px-3 py-2 text-sm font-medium transition',
+                  authMode === 'signup' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500',
+                ].join(' ')}
+              >
+                회원가입
+              </button>
+            </div>
+
             <input
               type="email"
               value={authEmail}
@@ -629,13 +679,21 @@ function App() {
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none placeholder:text-slate-400"
             />
 
+            <input
+              type="password"
+              value={authPassword}
+              onChange={(event) => setAuthPassword(event.target.value)}
+              placeholder="비밀번호"
+              className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-3 text-sm outline-none placeholder:text-slate-400"
+            />
+
             <button
               type="button"
-              onClick={handleMagicLink}
+              onClick={handleAuthSubmit}
               disabled={authLoading}
               className="w-full rounded-xl bg-slate-800 px-4 py-3 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {authLoading ? 'Sending...' : 'Send login link'}
+              {authLoading ? '처리 중...' : authMode === 'login' ? '로그인' : '회원가입'}
             </button>
           </div>
 
