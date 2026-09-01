@@ -33,6 +33,7 @@ create table if not exists public.events (
   end_date date,
   start_time time,
   end_time time,
+  color text not null default '#dbeafe',
   is_routine_event boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()

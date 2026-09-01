@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import type { Session } from '@supabase/supabase-js'
 
 import { supabase } from './lib/supabase'
@@ -43,6 +43,7 @@ type RoutineRecord = {
 type EventRecord = {
   id: string
   user_id: string
+  routine_id: string | null
   title: string
   location: string | null
   description: string | null
@@ -50,6 +51,7 @@ type EventRecord = {
   end_date: string | null
   start_time: string | null
   end_time: string | null
+  color: string | null
   is_routine_event: boolean
   created_at: string
   updated_at: string
@@ -215,6 +217,62 @@ function stripEmpty(value: string) {
   return value.trim()
 }
 
+function normalizeTimeInput(value: string | null | undefined, fallback = '09:00') {
+  if (typeof value !== 'string' || !/^\d{2}:\d{2}$/.test(value)) {
+    return fallback
+  }
+  return value
+}
+
+function getCompletionCounts(rows: Array<{ routine_id: string; completed_date: string }>) {
+  const counts = new Map<string, number>()
+  const currentMonth = new Date()
+
+  for (const row of rows) {
+    const completedDate = new Date(row.completed_date)
+    if (Number.isNaN(completedDate.getTime())) {
+      continue
+    }
+
+    if (completedDate.getFullYear() === currentMonth.getFullYear() && completedDate.getMonth() === currentMonth.getMonth()) {
+      counts.set(row.routine_id, (counts.get(row.routine_id) ?? 0) + 1)
+    }
+  }
+
+  return counts
+}
+
+function mapRoutineRowToRoutine(row: RoutineRecord, completionCount: number): Routine {
+  const monthlyGoal = Number(row.monthly_goal ?? 4)
+  const completed = completionCount >= monthlyGoal
+
+  return {
+    id: row.id,
+    name: row.name,
+    category: row.category_name || row.name.slice(0, 2).toUpperCase(),
+    color: row.color || pastelPalette[0],
+    monthlyGoal,
+    current: completionCount,
+    accent: row.color || pastelPalette[0],
+    completed,
+  }
+}
+
+function mapEventRowToEvent(row: EventRecord, fallbackColor?: string): EventItem {
+  return {
+    id: row.id,
+    title: row.title,
+    date: row.start_date,
+    endDate: row.end_date ?? row.start_date,
+    start: row.start_time ?? '09:00',
+    end: row.end_time ?? '10:00',
+    color: row.color || fallbackColor || pastelPalette[0],
+    category: row.title.slice(0, 2).toUpperCase(),
+    location: row.location ?? undefined,
+    description: row.description ?? undefined,
+  }
+}
+
 function App() {
   const [selectedDate, setSelectedDate] = useState(new Date('2026-08-15T12:00:00'))
   const [view, setView] = useState<ViewMode>('month')
@@ -226,9 +284,10 @@ function App() {
   const [weekDragStart, setWeekDragStart] = useState<{ dayKey: string; hour: number } | null>(null)
   const [weekDragEnd, setWeekDragEnd] = useState<{ dayKey: string; hour: number } | null>(null)
   const [weekSelection, setWeekSelection] = useState<{ dayKey: string; startSlot: number; endSlot: number } | null>(null)
-  const [weekResize, setWeekResize] = useState<{ eventId: string; dayKey: string; startSlot: number } | null>(null)
+  const [weekResize, setWeekResize] = useState<{ eventId: string; dayKey: string; baseStartSlot: number; baseEndSlot: number; kind: 'start' | 'end' } | null>(null)
   const [weekDragPreview, setWeekDragPreview] = useState<{ eventId: string; dayKey: string; start: string; end: string } | null>(null)
   const [weekRoutinePreview, setWeekRoutinePreview] = useState<{ routineId: string; dayKey: string; start: string; end: string } | null>(null)
+  const [monthDragRange, setMonthDragRange] = useState<{ startKey: string; endKey: string } | null>(null)
   const [draggedEventId, setDraggedEventId] = useState<string | null>(null)
   const draggingEventId = useRef<string | null>(null)
   const draggingRoutineId = useRef<string | null>(null)
@@ -236,7 +295,6 @@ function App() {
   const resizeIntent = useRef(false)
   const suppressResizeClick = useRef(false)
   const resizePreviewEndSlot = useRef<number | null>(null)
-  const [resizePreviewEnd, setResizePreviewEnd] = useState<string | null>(null)
   const [session, setSession] = useState<Session | null>(null)
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
@@ -251,6 +309,8 @@ function App() {
   const [routinePanelName, setRoutinePanelName] = useState('Panel')
   const [draggedRoutineId, setDraggedRoutineId] = useState<string | null>(null)
   const routinePressTimer = useRef<number | null>(null)
+  const monthDragSelection = useRef<{ startKey: string; endKey: string } | null>(null)
+  const suppressMonthClickRef = useRef(false)
   const [eventDraft, setEventDraft] = useState({
     title: '',
     date: toDateKey(new Date()),
@@ -277,78 +337,142 @@ function App() {
     return () => subscription.unsubscribe()
   }, [])
 
-  useEffect(() => {
-    const loadUserData = async () => {
-      if (!session?.user.id) {
-        setRoutines(initialRoutines)
-        setEvents(initialEvents)
-        return
-      }
+  const loadUserData = useCallback(async () => {
+    if (!session?.user.id) {
+      setRoutines(initialRoutines)
+      setEvents(initialEvents)
+      return
+    }
 
+    try {
       const [routineResult, completionResult, eventResult] = await Promise.all([
         supabase.from('routines').select('*').eq('user_id', session.user.id).order('created_at', { ascending: false }),
         supabase.from('routine_completions').select('*').eq('user_id', session.user.id),
         supabase.from('events').select('*').eq('user_id', session.user.id).order('start_date', { ascending: true }),
       ])
 
-      const currentMonth = new Date()
-      const completionCounts = new Map<string, number>()
+      if (routineResult.error) throw routineResult.error
+      if (completionResult.error) throw completionResult.error
+      if (eventResult.error) throw eventResult.error
 
-      for (const completion of completionResult.data ?? []) {
-        const completedDate = new Date(completion.completed_date)
-        if (Number.isNaN(completedDate.getTime())) {
-          continue
-        }
-
-        if (completedDate.getFullYear() === currentMonth.getFullYear() && completedDate.getMonth() === currentMonth.getMonth()) {
-          completionCounts.set(completion.routine_id, (completionCounts.get(completion.routine_id) ?? 0) + 1)
-        }
-      }
-
-      const loadedRoutines: Routine[] = (routineResult.data ?? []).map((row: RoutineRecord) => {
-        const current = completionCounts.get(row.id) ?? 0
-        const monthlyGoal = Number(row.monthly_goal ?? 4)
-        const completed = current >= monthlyGoal
-
-        return {
-          id: row.id,
-          name: row.name,
-          category: row.category_name || row.name.slice(0, 2).toUpperCase(),
-          color: row.color || pastelPalette[0],
-          monthlyGoal,
-          current,
-          accent: row.color || pastelPalette[0],
-          completed,
-        }
-      })
-
-      const loadedEvents: EventItem[] = (eventResult.data ?? []).map((row: EventRecord) => ({
-        id: row.id,
-        title: row.title,
-        date: row.start_date,
-        endDate: row.end_date ?? row.start_date,
-        start: row.start_time ?? '09:00',
-        end: row.end_time ?? '10:00',
-        color: pastelPalette[0],
-        category: row.title.slice(0, 2).toUpperCase(),
-        location: row.location ?? undefined,
-        description: row.description ?? undefined,
-      }))
+      const completionCounts = getCompletionCounts(completionResult.data ?? [])
+      const loadedRoutines = (routineResult.data ?? []).map((row: RoutineRecord) => mapRoutineRowToRoutine(row, completionCounts.get(row.id) ?? 0))
+      const routineColorMap = new Map<string, string>((routineResult.data ?? []).map((row: RoutineRecord) => [row.id, row.color || pastelPalette[0]]))
+      const loadedEvents = (eventResult.data ?? []).map((row: EventRecord) => mapEventRowToEvent(row, row.routine_id ? routineColorMap.get(row.routine_id) : undefined))
 
       setRoutines(loadedRoutines.length > 0 ? loadedRoutines : initialRoutines)
       setEvents(loadedEvents.length > 0 ? loadedEvents : initialEvents)
+    } catch (error) {
+      console.error('Calendar data load failed:', error)
+      setRoutines(initialRoutines)
+      setEvents(initialEvents)
     }
+  }, [session?.user.id])
 
+  useEffect(() => {
     void loadUserData()
-  }, [session])
+  }, [loadUserData])
+
+  useEffect(() => {
+    if (!session?.user.id) return
+
+    const channel = supabase.channel(`calendar-live-updates-${session.user.id}`)
+
+    channel
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'routines', filter: `user_id=eq.${session.user.id}` }, () => {
+        void loadUserData()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'routine_completions', filter: `user_id=eq.${session.user.id}` }, () => {
+        void loadUserData()
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'events', filter: `user_id=eq.${session.user.id}` }, () => {
+        void loadUserData()
+      })
+      .subscribe()
+
+    return () => {
+      void channel.unsubscribe()
+    }
+  }, [loadUserData, session?.user.id])
 
   const calendarDays = useMemo(() => getCalendarDays(selectedDate), [selectedDate])
   const weekDays = useMemo(() => getWeekDays(selectedDate), [selectedDate])
 
+  useEffect(() => {
+    const handlePointerUp = () => {
+      if (monthDragSelection.current) {
+        finishMonthDragSelection()
+      }
+    }
+
+    window.addEventListener('pointerup', handlePointerUp)
+    return () => window.removeEventListener('pointerup', handlePointerUp)
+  }, [])
+
   const handleNavigation = (direction: 'prev' | 'next') => {
-    const step = view === 'month' ? 1 : 7
-    const delta = direction === 'prev' ? -step : step
-    setSelectedDate(new Date(selectedDate.getFullYear(), selectedDate.getMonth(), selectedDate.getDate() + delta))
+    setSelectedDate((current) => {
+      const next = new Date(current)
+
+      if (view === 'month') {
+        const delta = direction === 'prev' ? -1 : 1
+        next.setMonth(current.getMonth() + delta)
+        return next
+      }
+
+      const delta = direction === 'prev' ? -7 : 7
+      next.setDate(current.getDate() + delta)
+      return next
+    })
+  }
+
+  const normalizeDateRange = (startKey: string, endKey: string) => {
+    const startDate = new Date(`${startKey}T12:00:00`)
+    const endDate = new Date(`${endKey}T12:00:00`)
+
+    if (startDate.getTime() <= endDate.getTime()) {
+      return { startKey, endKey }
+    }
+
+    return { startKey: endKey, endKey: startKey }
+  }
+
+  const updateMonthDragSelection = (dateKey: string) => {
+    if (!monthDragSelection.current) return
+
+    const next = normalizeDateRange(monthDragSelection.current.startKey, dateKey)
+    monthDragSelection.current = next
+    setMonthDragRange(next)
+  }
+
+  const finishMonthDragSelection = () => {
+    if (!monthDragSelection.current) return
+
+    const { startKey, endKey } = monthDragSelection.current
+    const { startKey: rangeStart, endKey: rangeEnd } = normalizeDateRange(startKey, endKey)
+
+    monthDragSelection.current = null
+    setMonthDragRange(null)
+
+    if (rangeStart === rangeEnd) {
+      const date = new Date(`${rangeStart}T12:00:00`)
+      openNewEventForm(date)
+      return
+    }
+
+    suppressMonthClickRef.current = true
+    setSelectedDate(new Date(`${rangeStart}T12:00:00`))
+    setEventDraft({
+      title: '',
+      date: rangeStart,
+      endDate: rangeEnd,
+      start: '09:00',
+      end: '10:00',
+      location: '',
+      description: '',
+      color: pastelPalette[0],
+    })
+    setEditingEventId(null)
+    setShowEventForm(true)
   }
 
   const goToToday = () => {
@@ -414,6 +538,7 @@ function App() {
 
     supabase.from('events').insert({
       user_id: session.user.id,
+      routine_id: routine.id,
       title: routine.name,
       start_date: toDateKey(date),
       start_time: startTime,
@@ -421,6 +546,7 @@ function App() {
       end_date: toDateKey(date),
       location: null,
       description: null,
+      color: routine.color,
       is_routine_event: true,
     }).select('*').then(({ data, error }) => {
       if (error) {
@@ -603,8 +729,8 @@ function App() {
       title: '',
       date: toDateKey(date),
       endDate,
-      start,
-      end,
+      start: normalizeTimeInput(start, '09:00'),
+      end: normalizeTimeInput(end, '10:00'),
       location: '',
       description: '',
       color: pastelPalette[0],
@@ -633,11 +759,21 @@ function App() {
 
   const handleWeekCellMouseEnter = (day: Date, slot: number, quarterSlot = slot) => {
     if (weekResize?.dayKey === toDateKey(day)) {
-      const nextEndSlot = Math.max(weekResize.startSlot + 1, quarterSlot + 1)
-      if (lastResizeEndSlot.current === nextEndSlot) return
-      lastResizeEndSlot.current = nextEndSlot
-      resizePreviewEndSlot.current = nextEndSlot
-      setResizePreviewEnd(formatMinutesAsTime(nextEndSlot * 15))
+      const activeSlot = Math.max(0, Math.min(24 * 4 - 1, quarterSlot))
+      const minimumDurationSlots = 2
+
+      if (weekResize.kind === 'end') {
+        const nextEndSlot = Math.min(24 * 4, Math.max(weekResize.baseStartSlot + minimumDurationSlots, activeSlot + 1))
+        if (lastResizeEndSlot.current === nextEndSlot) return
+        lastResizeEndSlot.current = nextEndSlot
+        resizePreviewEndSlot.current = nextEndSlot
+        return
+      }
+
+      const nextStartSlot = Math.max(0, Math.min(weekResize.baseEndSlot - minimumDurationSlots, activeSlot))
+      if (lastResizeEndSlot.current === nextStartSlot) return
+      lastResizeEndSlot.current = nextStartSlot
+      resizePreviewEndSlot.current = nextStartSlot
       return
     }
 
@@ -666,29 +802,56 @@ function App() {
     setWeekDragEnd(null)
   }
 
-  const startWeekEventResize = (event: EventItem) => {
+  const startWeekEventResize = (event: EventItem, kind: 'start' | 'end') => {
     const { startMinutes, endMinutes } = getEventTimeRange(event)
     resizeIntent.current = true
     lastResizeEndSlot.current = null
-    resizePreviewEndSlot.current = Math.ceil(endMinutes / 15)
-    setResizePreviewEnd(event.end)
-    setWeekResize({ eventId: event.id, dayKey: event.date, startSlot: Math.floor(startMinutes / 15) })
+    const dayKey = kind === 'start' ? event.date : (event.endDate ?? event.date)
+    const baseStartSlot = Math.floor(startMinutes / 15)
+    const baseEndSlot = Math.ceil(endMinutes / 15)
+    resizePreviewEndSlot.current = kind === 'start' ? baseStartSlot : baseEndSlot
+    setWeekResize({ eventId: event.id, dayKey, baseStartSlot, baseEndSlot, kind })
   }
 
   const finishWeekResize = () => {
     const resizedEvent = weekResize && events.find((event) => event.id === weekResize.eventId)
-    const nextEnd = resizedEvent && resizePreviewEndSlot.current !== null
-      ? formatMinutesAsTime(resizePreviewEndSlot.current * 15)
-      : resizedEvent?.end
-    if (resizedEvent && nextEnd) {
+    if (!resizedEvent) {
+      lastResizeEndSlot.current = null
+      resizePreviewEndSlot.current = null
+      resizeIntent.current = false
+      suppressResizeClick.current = true
+      setWeekResize(null)
+      return
+    }
+
+    const nextSlot = resizePreviewEndSlot.current
+    if (nextSlot === null) {
+      lastResizeEndSlot.current = null
+      resizePreviewEndSlot.current = null
+      resizeIntent.current = false
+      suppressResizeClick.current = true
+      setWeekResize(null)
+      return
+    }
+
+    const nextTime = formatMinutesAsTime(nextSlot * 15)
+
+    if (weekResize?.kind === 'end') {
+      const nextEnd = nextTime
       setEvents((current) => current.map((event) => event.id === resizedEvent.id ? { ...event, end: nextEnd } : event))
       if (session?.user.id && !resizedEvent.id.startsWith('local-')) {
         void supabase.from('events').update({ end_time: nextEnd }).eq('id', resizedEvent.id).eq('user_id', session.user.id)
       }
+    } else {
+      const nextStart = nextTime
+      setEvents((current) => current.map((event) => event.id === resizedEvent.id ? { ...event, start: nextStart } : event))
+      if (session?.user.id && !resizedEvent.id.startsWith('local-')) {
+        void supabase.from('events').update({ start_time: nextStart }).eq('id', resizedEvent.id).eq('user_id', session.user.id)
+      }
     }
+
     lastResizeEndSlot.current = null
     resizePreviewEndSlot.current = null
-    setResizePreviewEnd(null)
     resizeIntent.current = false
     suppressResizeClick.current = true
     setWeekResize(null)
@@ -711,11 +874,21 @@ function App() {
       const hour = Number(target.dataset.hour)
       const bounds = target.getBoundingClientRect()
       const quarter = Math.min(3, Math.floor(((pointerEvent.clientY - bounds.top) / bounds.height) * 4))
-      const nextEndSlot = Math.max(weekResize.startSlot + 1, hour * 4 + quarter + 1)
-      if (lastResizeEndSlot.current === nextEndSlot) return
-      lastResizeEndSlot.current = nextEndSlot
-      resizePreviewEndSlot.current = nextEndSlot
-      setResizePreviewEnd(formatMinutesAsTime(nextEndSlot * 15))
+      const slot = hour * 4 + quarter
+      const minimumDurationSlots = 2
+
+      if (weekResize.kind === 'end') {
+        const nextEndSlot = Math.min(24 * 4, Math.max(weekResize.baseStartSlot + minimumDurationSlots, slot + 1))
+        if (lastResizeEndSlot.current === nextEndSlot) return
+        lastResizeEndSlot.current = nextEndSlot
+        resizePreviewEndSlot.current = nextEndSlot
+        return
+      }
+
+      const nextStartSlot = Math.max(0, Math.min(weekResize.baseEndSlot - minimumDurationSlots, slot))
+      if (lastResizeEndSlot.current === nextStartSlot) return
+      lastResizeEndSlot.current = nextStartSlot
+      resizePreviewEndSlot.current = nextStartSlot
     }
 
     const handleWindowPointerUp = () => {
@@ -736,8 +909,8 @@ function App() {
       title: event.title,
       date: event.date,
       endDate: event.endDate ?? event.date,
-      start: event.start,
-      end: event.end,
+      start: normalizeTimeInput(event.start, '09:00'),
+      end: normalizeTimeInput(event.end, '10:00'),
       location: event.location ?? '',
       description: event.description ?? '',
       color: event.color,
@@ -753,8 +926,8 @@ function App() {
       title,
       date: eventDraft.date,
       endDate: eventDraft.endDate,
-      start: eventDraft.start,
-      end: eventDraft.end,
+      start: normalizeTimeInput(eventDraft.start, '09:00'),
+      end: normalizeTimeInput(eventDraft.end, '10:00'),
       location: stripEmpty(eventDraft.location),
       description: stripEmpty(eventDraft.description),
       color: eventDraft.color,
@@ -798,6 +971,7 @@ function App() {
       end_date: payload.endDate,
       start_time: payload.start,
       end_time: payload.end,
+      color: payload.color,
       is_routine_event: false,
     }
 
@@ -986,70 +1160,164 @@ function App() {
                     ))}
                   </div>
 
-                  <div className="grid grid-cols-7">
-                    {calendarDays.map((date) => {
-                      const isCurrentMonth = isSameCalendarMonth(date, selectedDate)
-                      const isToday = toDateKey(date) === toDateKey(new Date())
-                      const dayEvents = events.filter((event) => event.date === toDateKey(date))
+                  <div className="relative">
+                    {Array.from({ length: 6 }, (_, weekIndex) => {
+                      const rowStart = weekIndex * 7
+                      const rowEnd = rowStart + 6
+                      const weekDates = calendarDays.slice(rowStart, rowEnd + 1)
+                      const weekSegmentsTemp = events.flatMap((event) => {
+                        if (!event.endDate || event.endDate === event.date) return []
+
+                        const eventStart = new Date(`${event.date}T12:00:00`)
+                        const eventEnd = new Date(`${event.endDate}T12:00:00`)
+                        const rowMin = new Date(`${toDateKey(weekDates[0])}T12:00:00`)
+                        const rowMax = new Date(`${toDateKey(weekDates[weekDates.length - 1])}T12:00:00`)
+
+                        if (eventEnd < rowMin || eventStart > rowMax) return []
+
+                        const segStart = new Date(Math.max(eventStart.getTime(), rowMin.getTime()))
+                        const segEnd = new Date(Math.min(eventEnd.getTime(), rowMax.getTime()))
+                        const startCol = weekDates.findIndex((day) => toDateKey(day) === toDateKey(segStart))
+                        const endCol = weekDates.findIndex((day) => toDateKey(day) === toDateKey(segEnd))
+
+                        if (startCol === -1 || endCol === -1) return []
+
+                        return [{ event, startCol, endCol, span: endCol - startCol + 1 }]
+                      })
+
+                      // Add segmentIndex for each multi-day event in the same cell
+                      const weekSegments = weekSegmentsTemp.map((seg) => {
+                        const segmentsInSameCol = weekSegmentsTemp.filter(s => s.startCol === seg.startCol)
+                        const segmentIndex = segmentsInSameCol.findIndex(s => s === seg)
+                        return { ...seg, segmentIndex }
+                      })
 
                       return (
                         <div
-                          key={toDateKey(date)}
-                          onClick={() => openNewEventForm(date)}
-                          onDragOver={(event) => event.preventDefault()}
-                          onDrop={(event) => {
-                            event.preventDefault()
-                            const routineId = event.dataTransfer.getData('routine-id')
-                            const eventId = event.dataTransfer.getData('event-id')
-                            const match = routines.find((item) => item.id === routineId)
-                            if (match) {
-                              addRoutineToCalendar(date, match)
-                            } else if (eventId) {
-                              void moveEventToDate(eventId, date)
-                            }
-                          }}
-                          className={[
-                            'min-h-[124px] cursor-pointer border-b border-r border-slate-200 p-2 transition md:min-h-[160px]',
-                            !isCurrentMonth ? 'bg-slate-50/60 text-slate-300' : 'bg-white text-slate-700',
-                            isToday ? 'ring-inset ring-1 ring-[#8aaee8]' : '',
-                          ].join(' ')}
+                          key={`month-week-${weekIndex}`}
+                          style={{ borderBottom: '1px solid #e2e8f0' }}
                         >
-                          <div className="mb-2 flex items-center justify-between">
-                            <span
-                              className={[
-                                'inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold',
-                                isToday ? 'bg-[#dfeafc]' : '',
-                                date.getDay() === 0 ? 'text-red-500' : date.getDay() === 6 ? 'text-blue-500' : isToday ? 'text-slate-800' : 'text-inherit',
-                              ].join(' ')}
-                            >
-                              {date.getDate()}
-                            </span>
-                          </div>
+                          {/* Date cells row with overlaid multi-day events */}
+                          <div className="grid grid-cols-7 border-b border-slate-200 relative" style={{ position: 'relative' }}>
+                            {weekDates.map((date, dayIndex) => {
+                              const dateKey = toDateKey(date)
+                              const isCurrentMonth = isSameCalendarMonth(date, selectedDate)
+                              const isToday = dateKey === toDateKey(new Date())
+                              const monthRangeSelected = monthDragRange && dateKey >= monthDragRange.startKey && dateKey <= monthDragRange.endKey
+                              const daySingleEvents = events.filter((event) => !event.endDate || event.endDate === event.date)
+                              const dayEventsOnThisDate = daySingleEvents.filter((event) => event.date === dateKey)
 
-                          <div className="space-y-1.5">
-                            {dayEvents.slice(0, 3).map((event) => (
+                              return (
+                                <div
+                                  key={dateKey}
+                                  onPointerDown={() => {
+                                    monthDragSelection.current = { startKey: dateKey, endKey: dateKey }
+                                    setMonthDragRange({ startKey: dateKey, endKey: dateKey })
+                                    suppressMonthClickRef.current = true
+                                  }}
+                                  onPointerEnter={() => {
+                                    if (!monthDragSelection.current) return
+                                    updateMonthDragSelection(dateKey)
+                                  }}
+                                  onPointerMove={() => {
+                                    if (!monthDragSelection.current) return
+                                    updateMonthDragSelection(dateKey)
+                                  }}
+                                  onPointerUp={() => {
+                                    if (monthDragSelection.current) {
+                                      finishMonthDragSelection()
+                                    }
+                                  }}
+                                  onDragOver={(event) => event.preventDefault()}
+                                  onDrop={(event) => {
+                                    event.preventDefault()
+                                    const routineId = event.dataTransfer.getData('routine-id')
+                                    const eventId = event.dataTransfer.getData('event-id')
+                                    const match = routines.find((item) => item.id === routineId)
+                                    if (match) {
+                                      addRoutineToCalendar(date, match)
+                                    } else if (eventId) {
+                                      void moveEventToDate(eventId, date)
+                                    }
+                                  }}
+                                  className={[
+                                    'relative min-h-[124px] cursor-pointer border-r border-slate-200 p-2 transition md:min-h-[160px] touch-none select-none',
+                                    !isCurrentMonth ? 'bg-slate-50/60 text-slate-300' : 'bg-white text-slate-700',
+                                    isToday ? 'ring-inset ring-1 ring-[#8aaee8]' : '',
+                                    monthRangeSelected ? 'bg-slate-200/55 ring-1 ring-inset ring-slate-300' : '',
+                                  ].join(' ')}
+                                >
+                                  <div className="mb-2 flex items-center justify-between">
+                                    <span
+                                      className={[
+                                        'inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold',
+                                        isToday ? 'bg-[#dfeafc]' : '',
+                                        date.getDay() === 0 ? 'text-red-500' : date.getDay() === 6 ? 'text-blue-500' : isToday ? 'text-slate-800' : 'text-inherit',
+                                      ].join(' ')}
+                                    >
+                                      {date.getDate()}
+                                    </span>
+                                  </div>
+
+                                  <div
+                                    className="space-y-1.5"
+                                    style={{
+                                      marginTop: `${weekSegments.filter(seg => seg.startCol === dayIndex).length * 38}px`,
+                                    }}
+                                  >
+                                    {dayEventsOnThisDate.slice(0, 3).map((event) => (
+                                      <button
+                                        key={`${event.id}-${dateKey}`}
+                                        type="button"
+                                        draggable
+                                        data-single-event-card="true"
+                                        onDragStart={(dragEvent) => {
+                                          dragEvent.dataTransfer.effectAllowed = 'move'
+                                          dragEvent.dataTransfer.setData('event-id', event.id)
+                                        }}
+                                        onClick={(e) => {
+                                          e.stopPropagation()
+                                          openEventEditor(event)
+                                        }}
+                                        className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[10px] font-medium text-slate-700"
+                                        style={{ backgroundColor: event.color, borderLeft: `3px solid ${event.color}` }}
+                                      >
+                                        <span className="inline-block h-2 w-2 rounded-full bg-white/80" />
+                                        <span className="truncate">{event.title}</span>
+                                      </button>
+                                    ))}
+                                    {dayEventsOnThisDate.length > 3 && (
+                                      <div className="px-1 text-[10px] font-medium text-slate-500">+{dayEventsOnThisDate.length - 3} more</div>
+                                    )}
+                                  </div>
+                                </div>
+                              )
+                            })}
+
+                            {/* Multi-day events overlaid on date cells */}
+                            {weekSegments.map((segment, segIndex) => (
                               <button
-                                key={event.id}
+                                key={`segment-${segIndex}`}
                                 type="button"
-                                draggable
-                                onDragStart={(dragEvent) => {
-                                  dragEvent.dataTransfer.effectAllowed = 'move'
-                                  dragEvent.dataTransfer.setData('event-id', event.id)
+                                onClick={() => openEventEditor(segment.event)}
+                                className="pointer-events-auto flex items-center gap-1.5 overflow-hidden rounded-md px-2 text-left text-[10px] font-medium text-slate-700"
+                                style={{
+                                  position: 'absolute',
+                                  top: `${44 + segment.segmentIndex * 38}px`,
+                                  left: `calc(${segment.startCol} * calc(100% / 7) + 4px)`,
+                                  width: `calc(${segment.span} * calc(100% / 7) - 8px)`,
+                                  backgroundColor: segment.event.color,
+                                  borderLeft: `3px solid ${segment.event.color}`,
+                                  height: '32px',
+                                  lineHeight: '28px',
+                                  padding: '4px 8px',
+                                  zIndex: 10,
                                 }}
-                                onClick={(e) => {
-                                  e.stopPropagation()
-                                  openEventEditor(event)
-                                }}
-                                className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[10px] font-medium text-slate-700"
-                                style={{ backgroundColor: event.color, borderLeft: `3px solid ${event.color}` }}
                               >
-                                <span className="inline-block h-2 w-2 rounded-full bg-white/80" />
-                                <span className="truncate">{event.title}</span>
+                                <span className="inline-block h-2 w-2 rounded-full bg-white/80 flex-shrink-0" />
+                                <span className="truncate">{segment.event.title}</span>
                               </button>
                             ))}
-                            {dayEvents.length > 3 && (
-                              <div className="px-1 text-[10px] font-medium text-slate-500">+{dayEvents.length - 3} more</div>
-                            )}
                           </div>
                         </div>
                       )
@@ -1146,115 +1414,209 @@ function App() {
                           })}
                         </div>
                       ))}
+
                       <div className="pointer-events-none absolute inset-x-0 top-0 grid h-[1632px] grid-cols-[56px_repeat(7,minmax(0,1fr))]">
                         <div />
-                        {weekDays.map((day) => {
-                          const dayKey = toDateKey(day)
-                          const dayEvents = events.filter((event) => event.date === dayKey)
+                        {weekDays.map((day) => (
+                          <div key={toDateKey(day)} className="relative" />
+                        ))}
+
+                        {events.flatMap((event) => {
+                          const startDate = new Date(`${event.date}T00:00:00`)
+                          const endDate = new Date(`${event.endDate ?? event.date}T00:00:00`)
+                          const weekStart = new Date(`${toDateKey(weekDays[0])}T00:00:00`)
+                          const weekEnd = new Date(`${toDateKey(weekDays[weekDays.length - 1])}T00:00:00`)
+
+                          if (endDate < weekStart || startDate > weekEnd) return []
+
+                          const result: Array<{ event: EventItem; dateKey: string; startMinutes: number; endMinutes: number }> = []
+                          const cursor = new Date(startDate)
+
+                          while (cursor <= endDate) {
+                            const dateKey = toDateKey(cursor)
+                            const isWithinWeek = weekDays.some((day) => toDateKey(day) === dateKey)
+                            if (isWithinWeek) {
+                              const isFirstDay = dateKey === event.date
+                              const isLastDay = Boolean(event.endDate && dateKey === event.endDate)
+                              const startMinutes = isFirstDay
+                                ? Number(event.start.split(':')[0]) * 60 + Number(event.start.split(':')[1])
+                                : 0
+                              const endMinutes = isLastDay
+                                ? Number(event.end.split(':')[0]) * 60 + Number(event.end.split(':')[1])
+                                : 24 * 60
+
+                              result.push({ event, dateKey, startMinutes, endMinutes })
+                            }
+                            cursor.setDate(cursor.getDate() + 1)
+                          }
+
+                          return result
+                        }).map(({ event, dateKey, startMinutes, endMinutes }) => {
+                          const dayIndex = weekDays.findIndex((day) => toDateKey(day) === dateKey)
+                          if (dayIndex === -1) return null
+
+                          const leftOffset = 56
+                          const cellWidth = `calc((100% - ${leftOffset}px) / 7)`
+                          const left = `calc(${leftOffset}px + ${dayIndex} * ${cellWidth})`
+                          const width = `calc(${cellWidth})`
+                          const top = `${(startMinutes / 60) * 68 + 2}px`
+                          const height = `${Math.max(((endMinutes - startMinutes) / 60) * 68 - 4, 30)}px`
+
                           return (
-                            <div key={dayKey} className="relative">
-                              {dayEvents.map((event) => (
-                                <div
-                                  key={event.id}
-                                  draggable={!weekResize || weekResize.eventId !== event.id}
-                                  onPointerDown={() => {
-                                    if (!weekResize) suppressResizeClick.current = false
-                                  }}
-                                  onDragStart={(dragEvent) => {
-                                    if (resizeIntent.current) {
-                                      dragEvent.preventDefault()
-                                      return
-                                    }
-                                    dragEvent.dataTransfer.effectAllowed = 'move'
-                                    dragEvent.dataTransfer.setData('event-id', event.id)
-                                    draggingEventId.current = event.id
-                                    draggingRoutineId.current = null
-                                    setDraggedEventId(event.id)
-                                  }}
-                                  onDragEnd={() => {
-                                    draggingEventId.current = null
-                                    draggingRoutineId.current = null
-                                    setDraggedEventId(null)
-                                    setWeekDragPreview(null)
-                                    setWeekRoutinePreview(null)
-                                  }}
-                                  onClick={() => {
-                                    if (suppressResizeClick.current) {
-                                      suppressResizeClick.current = false
-                                      return
-                                    }
-                                    openEventEditor(event)
-                                  }}
-                                  className={[
-                                    'pointer-events-auto absolute overflow-hidden rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700',
-                                    draggedEventId === event.id ? 'opacity-0' : '',
-                                  ].join(' ')}
-                                  style={getWeekEventBlockStyle(
-                                    event,
-                                    weekResize?.eventId === event.id ? resizePreviewEnd ?? undefined : undefined,
-                                  )}
-                                >
-                                  <div className="font-semibold">{event.title}</div>
-                                  <div className="text-[9px] opacity-80">{event.start} - {event.end}</div>
-                                  <div
-                                    className="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"
-                                    onPointerDown={(pointerEvent) => {
-                                      pointerEvent.preventDefault()
-                                      pointerEvent.stopPropagation()
-                                      pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId)
-                                      startWeekEventResize(event)
-                                    }}
-                                    onDragStart={(dragEvent) => {
-                                      dragEvent.preventDefault()
-                                      dragEvent.stopPropagation()
-                                    }}
-                                    aria-label="일정 종료 시간 조절"
-                                  />
-                                </div>
-                              ))}
-                              {weekDragPreview?.dayKey === dayKey && (() => {
-                                const previewEvent = events.find((event) => event.id === weekDragPreview.eventId)
-                                if (!previewEvent) return null
-                                return (
-                                  <div
-                                    className="pointer-events-none absolute overflow-hidden rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700"
-                                    style={getWeekEventBlockStyle({
-                                      ...previewEvent,
-                                      date: dayKey,
-                                      start: weekDragPreview.start,
-                                      end: weekDragPreview.end,
-                                    })}
-                                  >
-                                    <div className="font-semibold">{previewEvent.title}</div>
-                                    <div className="text-[9px] opacity-80">{weekDragPreview.start} - {weekDragPreview.end}</div>
-                                  </div>
-                                )
-                              })()}
-                              {weekRoutinePreview?.dayKey === dayKey && (() => {
-                                const previewRoutine = routines.find((routine) => routine.id === weekRoutinePreview.routineId)
-                                if (!previewRoutine) return null
-                                return (
-                                  <div
-                                    className="pointer-events-none absolute overflow-hidden rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700 opacity-60"
-                                    style={getWeekEventBlockStyle({
-                                      id: 'routine-preview',
-                                      title: previewRoutine.name,
-                                      date: dayKey,
-                                      endDate: dayKey,
-                                      start: weekRoutinePreview.start,
-                                      end: weekRoutinePreview.end,
-                                      color: previewRoutine.color,
-                                      category: previewRoutine.category,
-                                    })}
-                                  >
-                                    <div className="font-semibold">{previewRoutine.name}</div>
-                                    <div className="text-[9px] opacity-80">{weekRoutinePreview.start} - {weekRoutinePreview.end}</div>
-                                  </div>
-                                )
-                              })()}
+                            <div
+                              key={`${event.id}-${dateKey}`}
+                              draggable={!weekResize || weekResize.eventId !== event.id}
+                              onPointerDown={() => {
+                                if (!weekResize) suppressResizeClick.current = false
+                              }}
+                              onDragStart={(dragEvent) => {
+                                if (resizeIntent.current) {
+                                  dragEvent.preventDefault()
+                                  return
+                                }
+                                dragEvent.dataTransfer.effectAllowed = 'move'
+                                dragEvent.dataTransfer.setData('event-id', event.id)
+                                draggingEventId.current = event.id
+                                draggingRoutineId.current = null
+                                setDraggedEventId(event.id)
+                              }}
+                              onDragEnd={() => {
+                                draggingEventId.current = null
+                                draggingRoutineId.current = null
+                                setDraggedEventId(null)
+                                setWeekDragPreview(null)
+                                setWeekRoutinePreview(null)
+                              }}
+                              onClick={() => {
+                                if (suppressResizeClick.current) {
+                                  suppressResizeClick.current = false
+                                  return
+                                }
+                                openEventEditor(event)
+                              }}
+                              className={[
+                                'pointer-events-auto absolute overflow-hidden rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700',
+                                draggedEventId === event.id ? 'opacity-0' : '',
+                              ].join(' ')}
+                              style={{
+                                backgroundColor: event.color,
+                                borderLeft: `3px solid ${event.color}`,
+                                left,
+                                width,
+                                top,
+                                height,
+                                zIndex: 10,
+                              }}
+                            >
+                              <div className="font-semibold">{event.title}</div>
+                              <div className="text-[9px] opacity-80">{event.start} - {event.end}</div>
+                              <div
+                                className="absolute inset-x-0 top-0 h-2 cursor-ns-resize"
+                                onPointerDown={(pointerEvent) => {
+                                  pointerEvent.preventDefault()
+                                  pointerEvent.stopPropagation()
+                                  pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId)
+                                  startWeekEventResize(event, 'start')
+                                }}
+                                onDragStart={(dragEvent) => {
+                                  dragEvent.preventDefault()
+                                  dragEvent.stopPropagation()
+                                }}
+                                aria-label="일정 시작 시간 조절"
+                              />
+                              <div
+                                className="absolute inset-x-0 bottom-0 h-2 cursor-ns-resize"
+                                onPointerDown={(pointerEvent) => {
+                                  pointerEvent.preventDefault()
+                                  pointerEvent.stopPropagation()
+                                  pointerEvent.currentTarget.setPointerCapture(pointerEvent.pointerId)
+                                  startWeekEventResize(event, 'end')
+                                }}
+                                onDragStart={(dragEvent) => {
+                                  dragEvent.preventDefault()
+                                  dragEvent.stopPropagation()
+                                }}
+                                aria-label="일정 종료 시간 조절"
+                              />
                             </div>
                           )
                         })}
+
+                        {weekDragPreview && (() => {
+                          const previewEvent = events.find((event) => event.id === weekDragPreview.eventId)
+                          if (!previewEvent) return null
+                          const dayIndex = weekDays.findIndex((day) => toDateKey(day) === weekDragPreview.dayKey)
+                          if (dayIndex === -1) return null
+                          const previewStart = Number(weekDragPreview.start.split(':')[0]) * 60 + Number(weekDragPreview.start.split(':')[1])
+                          const previewEnd = Number(weekDragPreview.end.split(':')[0]) * 60 + Number(weekDragPreview.end.split(':')[1])
+                          const leftOffset = 56
+                          const cellWidth = `calc((100% - ${leftOffset}px) / 7)`
+                          const left = `calc(${leftOffset}px + ${dayIndex} * ${cellWidth})`
+                          const width = `calc(${cellWidth})`
+                          const height = Math.max(((previewEnd - previewStart) / 60) * 68 - 4, 30)
+
+                          return (
+                            <div
+                              className="pointer-events-none absolute overflow-hidden rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700"
+                              style={{
+                                ...getWeekEventBlockStyle({
+                                  ...previewEvent,
+                                  date: weekDragPreview.dayKey,
+                                  start: weekDragPreview.start,
+                                  end: weekDragPreview.end,
+                                }),
+                                left,
+                                top: `${(previewStart / 60) * 68 + 2}px`,
+                                width,
+                                height: `${height}px`,
+                                zIndex: 12,
+                              }}
+                            >
+                              <div className="font-semibold">{previewEvent.title}</div>
+                              <div className="text-[9px] opacity-80">{weekDragPreview.start} - {weekDragPreview.end}</div>
+                            </div>
+                          )
+                        })()}
+
+                        {weekRoutinePreview && (() => {
+                          const previewRoutine = routines.find((routine) => routine.id === weekRoutinePreview.routineId)
+                          if (!previewRoutine) return null
+                          const dayIndex = weekDays.findIndex((day) => toDateKey(day) === weekRoutinePreview.dayKey)
+                          if (dayIndex === -1) return null
+                          const start = Number(weekRoutinePreview.start.split(':')[0]) * 60 + Number(weekRoutinePreview.start.split(':')[1])
+                          const end = Number(weekRoutinePreview.end.split(':')[0]) * 60 + Number(weekRoutinePreview.end.split(':')[1])
+                          const leftOffset = 56
+                          const cellWidth = `calc((100% - ${leftOffset}px) / 7)`
+                          const left = `calc(${leftOffset}px + ${dayIndex} * ${cellWidth})`
+                          const width = `calc(${cellWidth})`
+                          const height = Math.max(((end - start) / 60) * 68 - 4, 30)
+
+                          return (
+                            <div
+                              className="pointer-events-none absolute overflow-hidden rounded-lg px-2 py-1 text-[10px] font-medium text-slate-700 opacity-60"
+                              style={{
+                                ...getWeekEventBlockStyle({
+                                  id: 'routine-preview',
+                                  title: previewRoutine.name,
+                                  date: weekRoutinePreview.dayKey,
+                                  endDate: weekRoutinePreview.dayKey,
+                                  start: weekRoutinePreview.start,
+                                  end: weekRoutinePreview.end,
+                                  color: previewRoutine.color,
+                                  category: previewRoutine.category,
+                                }),
+                                left,
+                                top: `${(start / 60) * 68 + 2}px`,
+                                width,
+                                height: `${height}px`,
+                                zIndex: 12,
+                              }}
+                            >
+                              <div className="font-semibold">{previewRoutine.name}</div>
+                              <div className="text-[9px] opacity-80">{weekRoutinePreview.start} - {weekRoutinePreview.end}</div>
+                            </div>
+                          )
+                        })()}
                       </div>
                     </div>
                   </div>
@@ -1358,7 +1720,7 @@ function App() {
                       }}
                       className={[
                         'cursor-grab rounded-2xl border border-slate-200 bg-white p-3 active:cursor-grabbing',
-                        draggedRoutineId === routine.id ? 'opacity-0' : '',
+                        draggedRoutineId === routine.id ? 'opacity-100' : '',
                       ].join(' ')}
                     >
                       <div className="flex items-center justify-between gap-3">
